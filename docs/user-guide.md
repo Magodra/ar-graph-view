@@ -1,0 +1,417 @@
+# User guide
+
+## Concepts
+
+| Term | Meaning |
+|------|---------|
+| **Node** | One item in the graph. A node can have a `parent`; the parent links make a hierarchy (a forest: several top-level nodes are fine). |
+| **Edge** | An extra link between two nodes (`from`, `to`), such as a dependency. The links from nodes to their parents are drawn as edges too (*tree edges*), but aren't listed in `edges`. |
+| **Layout** | How nodes are placed: `hierarchy`, `network` or `manual`, with options, or a preset such as `org` or `wbs`. |
+| **Block** | A part of the graph that one layout places. The whole graph is the root block (`view.layout`); a node with its own `layout` makes its descendants a sub-block. |
+| **Frame** | The node's outline: a shape such as a rectangle or octagon. |
+| **Body** | What's inside the frame, from a template. |
+| **Labels** | Text outside the frame, at its corners and sides. |
+
+## Data format
+
+```js
+graph.parse({
+    view: { name: "Example", layout: "org", labels: { top_left: "{{id}}" } },
+    styles: {
+        nodes: { lead: { shape: "octagon", fill: "#e8f0fe" } },
+        edges: { link: { dash: "dashed", target_arrow: "arrow" } }
+    },
+    templates: { person: "<b>{{text}}</b><div>{{title}}</div>" },
+    nodes: [
+        { id: 1, text: "Kim Berg", title: "CEO", style: "lead", template: "person" },
+        { id: 2, parent: 1, text: "Ola Dahl", title: "CTO", template: "person" }
+    ],
+    edges: [
+        { id: "e1", from: 2, to: 1, style: "link", text: "advises" }
+    ]
+});
+```
+
+Any attribute on a node that the view doesn't know (here `title`) is yours: it's kept, returned by `serialize()`, and can be shown by templates. The sibling order of nodes is their order in `nodes`.
+
+`parse()` throws on invalid data, such as an unknown parent, a parent cycle or an unknown style name. The full list is in [CLAUDE.md](../CLAUDE.md#data-format).
+
+## Layouts
+
+Set the layout of the whole graph with `view.layout`, or later with `graph.setLayout(layout)`.
+
+### Presets
+
+| Preset | Result |
+|--------|--------|
+| `tree` | Top-down tree, children side by side. |
+| `org` | Organization chart: like `tree`, but people without reports are stacked in a column under their manager, which keeps wide teams narrow. |
+| `wbs` | Work breakdown structure: the top two levels across, work packages below them as columns. |
+| `list` | An indented outline, like a file tree: children stacked under their parent, shifted right. |
+| `grid` | Children in a grid of three columns under their parent. |
+| `network` | Force-directed: linked nodes pull together, all nodes push apart. |
+| `manual` | Nodes where you (or the user) put them. |
+
+A preset can be adjusted: `{ preset: "org", level_gap: 64 }`.
+
+### Hierarchy
+
+```js
+graph.setLayout({
+    type: "hierarchy",
+    direction: "right",     // down (default), up, right, left
+    children: "row",        // row (default), column, grid
+    leaves: "column",       // arrangement for nodes whose children are all leaves
+    columns: 2,             // for grid
+    indent: 24,             // for column
+    align: "center",        // center (default) or start: the parent over its children
+    level_gap: 48, sibling_gap: 16, subtree_gap: 32,
+    routing: "orthogonal",  // tree edges: orthogonal (default), straight, curved
+    below_level: { 2: { children: "column" } }   // other options from depth 2 down
+});
+```
+
+Outside labels take space in the layout, so they don't overlap neighbors (`view.labels_in_layout: false` turns that off).
+
+### Network
+
+```js
+graph.setLayout({ type: "network", link_distance: 120, repulsion: 1, iterations: 300, seed: 1 });
+```
+
+Both the tree edges and the extra edges pull in a network layout. The layout is deterministic: the same data and `seed` always give the same picture. Nodes with a stored `position` stay there and the others are placed around them.
+
+### Manual
+
+Nodes are drawn at their `position`. Nodes without one are put in a grid beside the others until the user moves them.
+
+### Layouts inside layouts
+
+Give a node a `layout` and its descendants are laid out by it, as a block inside the outer layout:
+
+```js
+nodes: [
+    { id: "it", parent: "ceo", text: "IT", layout: "list" },   // IT's people as an outline
+    ...
+]
+```
+
+The outer layout treats the whole block as one box. Blocks nest to any depth, and the types can mix: a network of systems where each system shows its parts as a tree, or an org chart where one department is a grid.
+
+A node's layout is **strict** by default: the block keeps its arrangement, and dragging any node in it moves the whole block. `{ preset: "list", strict: false }` lets the user move the nodes inside it too. The root layout is not strict by default; `{ preset: "org", strict: true }` locks it.
+
+Name layouts you reuse in `layouts`:
+
+```js
+layouts: { team: { preset: "list", strict: true, indent: 16 } },
+nodes: [ { id: "dev", text: "Development", layout: "team" }, ... ]
+```
+
+## Moving nodes
+
+Users drag nodes to arrange the graph their way. The arrangement is stored in the data, so `serialize()` and the REST API keep it.
+
+- **In a hierarchy**, a move is stored as the node's `offset` from where the layout put it, and the node's subtree moves with it. Because it's relative, the arrangement survives when nodes are added elsewhere.
+- **In a network or manual layout**, a move is stored as the node's `position`. In a network, the first drag stores the position of every node in that block (`freeze: "on_drag"`, the default), so nothing else moves; with `freeze: "never"` the other nodes rearrange around the dragged one.
+- **In a strict block**, the whole block moves.
+- Selected nodes move together.
+- `draggable: false` pins a node. Escape cancels a drag.
+
+`graph.resetLayout()` clears all moves (or `resetLayout(id)` those in one subtree), and `graph.freezeLayout(id?)` stores the current positions of a network block. Both are saved as one change.
+
+Each layout keeps its own data (`offset` for hierarchies, `position` for networks), so switching layouts back and forth keeps the user's arrangement for each.
+
+### Changing the hierarchy
+
+With `view.reparent: true`, holding a dragged node over another node for a moment highlights it, and dropping there makes it the new parent (`node_reparented`). From code: `graph.reparentNode(id, parent)` and `graph.moveNodeInOrder(id, index)`.
+
+### Collapsing
+
+Nodes with children get a toggle (turn off with `view.collapsible: false`). A collapsed node shows the number of hidden nodes. From code: `collapse(id)`, `expand(id)`, `toggle(id)`, `expandAll()`, `collapseToDepth(2)`. The state is stored as `collapsed: true` on the node.
+
+## Node shapes and styles
+
+### Shapes
+
+`rect`, `rounded`, `pill`, `circle`, `ellipse`, `diamond`, `hexagon`, `octagon`, or `none` (no frame), plus [your own](#your-own-shapes). See [examples/shapes.html](../examples/shapes.html). The body is placed inside the shape's content box, so text in a circle or diamond stays inside the outline, and edges end at the outline itself.
+
+### Your own shapes
+
+Register a shape before loading data that uses it. A polygon is enough; the view works out where edges meet it:
+
+```js
+graph.GraphView.registerShape("star", {
+    polygon(w, h, { points, inner }) {                 // corners, in frame coordinates
+        const R = Math.min(w, h) / 2, r = R * inner, corners = [];
+        for (let i = 0; i < points * 2; i++) {
+            const a = -Math.PI / 2 + (i * Math.PI) / points, d = i % 2 ? r : R;
+            corners.push([w / 2 + d * Math.cos(a), h / 2 + d * Math.sin(a)]);
+        }
+        return corners;
+    },
+    contentBox(w, h, { points, inner }) {               // where the body goes
+        const s = (Math.min(w, h) / 2) * inner * Math.cos(Math.PI / points) * Math.SQRT2;
+        return { x: (w - s) / 2, y: (h - s) / 2, width: s, height: s };
+    },
+    aspect: 1,                                          // stays as wide as it is high
+    options: { points: 5, inner: 0.5 }                  // extra style properties, with defaults
+});
+
+graph.parse({ ..., nodes: [ { id: 1, text: "Award", style: { shape: "star", points: 6 } } ] });
+```
+
+| Part | Meaning |
+|------|---------|
+| `polygon(w, h, options)` or `path(w, h, options)` | The outline: corners, or SVG path data. |
+| `contentBox(w, h, options)` | Where the body goes; default the whole frame. |
+| `boundary(w, h, dx, dy, options)` | Where a line from the center in direction `(dx, dy)` leaves the outline. Computed for polygons; required with `path`. |
+| `aspect` | A fixed width/height ratio. |
+| `options` | Extra style properties and their defaults; in CSS `--grv-shape-<name>`. |
+
+`GraphView.registerShape` (`graph.GraphView.registerShape` from a script tag) registers for every view; `view.registerShape` for one view, and `graph.registerShape` for the default instance (for every view when called before `init`). Built-in names can't be replaced. See [examples/custom-shapes.html](../examples/custom-shapes.html).
+
+### Styles
+
+Define named styles in `styles.nodes` and use them by name, inline, or both:
+
+```js
+styles: {
+    nodes: {
+        default: { shape: "rounded", padding: 8 },          // used by every node
+        manager: { shape: "octagon", fill: "#e8f0fe", stroke: "#3367d6", stroke_width: 2 },
+        vacant:  { dash: "dashed", fill: "transparent", color: "#57606a" }
+    }
+},
+nodes: [
+    { id: 1, text: "Head of sales", style: "manager" },
+    { id: 2, parent: 1, text: "Open position", style: ["manager", "vacant"] },
+    { id: 3, parent: 1, text: "Lee", style: { fill: "#dafbe1" } }
+]
+```
+
+Properties: `shape`, `width`, `height`, `min_width`, `min_height`, `max_width`, `padding`, `radius` (`rounded`), `corner` (`hexagon`, `octagon`), `fill`, `stroke`, `stroke_width`, `dash` (`solid`, `dashed`, `dotted`, or a dash array such as `"6 3"`), `shadow`, `color`, `font_size`, `template`, `labels`, `label_gap`, `overflow`, `class`.
+
+Without `width` and `height` the frame fits its body, up to `max_width` (default 240 px; longer text wraps).
+
+### Styling with CSS
+
+Styles become CSS custom properties on the node element, so CSS can do the same:
+
+```css
+.grv-node.critical {
+    --grv-shape: octagon;
+    --grv-node-fill: #ffebe9;
+    --grv-node-stroke: #cf222e;
+    --grv-node-stroke-width: 2px;
+}
+```
+
+and the class can come from the data (`style: { class: "critical" }`) or from a template:
+
+```js
+graph.templates.node_class = (node) => node.status === "late" ? "critical" : "";
+graph.render();
+```
+
+Values set in the data win over CSS classes. The shape and shape options can come from CSS; sizes and padding come from the data.
+
+## Templates
+
+### Body templates
+
+A template gives the body of a node. String templates can live in the data, so they're stored and loaded with it:
+
+```js
+templates: {
+    wbs: `<div class="name">{{text}}</div>
+          {{#owner}}<div class="owner">{{owner}}</div>{{/owner}}
+          <div class="bar"><span style="width: {{progress}}%"></span></div>`
+},
+view: { template: "wbs" }        // for every node; or per node: template: "wbs"
+```
+
+- `{{path}}` is the node's value, HTML-escaped (`{{text}}`, `{{owner.name}}`); a missing value is empty.
+- `{{#path}}...{{/path}}` shows its content only when the value is set and not `false`, `0` or `""`.
+
+That's all string templates do. For anything else use a function:
+
+```js
+graph.templates.bodies.person = (node) => {
+    const el = document.createElement("div");
+    el.className = "person";
+    el.innerHTML = `<img src="${escapeHtml(node.photo)}" alt=""><b>${escapeHtml(node.text)}</b>`;
+    return el;
+};
+// or one function for every node; return undefined to fall back to the node's template:
+graph.templates.node_body = (node, info) => info.collapsed ? `<b>${escapeHtml(node.text)}</b> (+${info.children})` : undefined;
+```
+
+Function templates return an HTML string or a DOM node; escape untrusted text with `escapeHtml` (also `graph.escapeHtml`). Named functions in `bodies` must be set before `parse()`, since an unknown template name is an error. Buttons, links and form fields in a body work without starting a drag.
+
+### Labels outside the frame
+
+```
+ top_left        top        top_right
+          ┌─────────────────┐
+   left   │      body       │   right
+          └─────────────────┘
+ bottom_left    bottom    bottom_right
+```
+
+Each label is a string template, set for the whole view, per style or per node (`null` removes one):
+
+```js
+view:   { labels: { top_left: "{{id}}" } },                          // id above every node, at its left edge
+styles: { nodes: { scored: { labels: { bottom_right: "Score: {{score}}" } } } },
+nodes:  [ { id: "A-17", text: "Review", style: "scored", score: 87, labels: { top: "{{phase}}" }, phase: "QA" } ]
+```
+
+Labels are styled with `.grv-label` and `.grv-label--top-left` etc. (`--grv-label-color`, `--grv-label-font-size`). `graph.templates.node_label(node, position, info)` overrides any label from code.
+
+## Edges
+
+```js
+styles: {
+    edges: {
+        tree:       { stroke: "#8c959f" },                           // links to parents
+        dependency: { stroke: "#cf222e", dash: "dashed", routing: "curved", target_arrow: "arrow" },
+        reports:    { dash: "dotted", target_arrow: "open" }
+    }
+},
+edges: [ { id: "d1", from: "1.1", to: "1.2", style: "dependency", text: "FS" } ]
+```
+
+| Property | Values |
+|----------|--------|
+| `stroke`, `stroke_width` | Color and width. |
+| `dash` | `solid`, `dashed`, `dotted`, or a dash array. |
+| `routing` | `straight`, `orthogonal`, `curved`. |
+| `source_arrow`, `target_arrow` | `none`, `arrow`, `open`, `diamond`, `open_diamond`, `circle`, `bar`. |
+| `class` | Extra CSS classes. |
+
+Tree edges use the `tree` style; a node's `parent_edge: { style, text }` changes its own link to its parent. In hierarchies, orthogonal tree edges are drawn as the familiar org-chart bus (or a spine for column arrangements).
+
+### Link layers
+
+One graph can hold several sets of links, each a layer with its own style and visibility. A WBS, for example, has its breakdown (the parent links), dependencies, and a set of links that only matter when it's shown as a network:
+
+```js
+link_layers: {
+    tree:     { text: "Breakdown", layouts: ["hierarchy"] },             // parent links: not in a network
+    deps:     { text: "Dependencies", style: "dependency" },              // everywhere
+    handoffs: { text: "Hand-offs", style: "handoff", layouts: ["network"] }
+},
+edges: [
+    { id: "d1", layer: "deps", from: "1.1.3", to: "1.2.1" },
+    { id: "h1", layer: "handoffs", from: "1.1.1", to: "1.1.3" }
+]
+```
+
+- `tree` (the parent links) and `links` (edges without a `layer`) always exist; declare them to change their settings.
+- `layouts` lists the layout types that show the layer (default all), `visible: false` hides it everywhere, and `style` is the default style of its edges.
+- A network layout is pulled by the links it shows, or by the layers you name: `{ type: "network", links: ["deps", "handoffs"] }`. A hierarchy always uses the parent links.
+- `graph.setLayerVisible("deps", false)` hides a layer (saved), and the built-in menu has a checkbox per layer. `getLayers()` lists them.
+
+See [examples/wbs.html](../examples/wbs.html).
+
+## Viewport
+
+| Do | How |
+|----|-----|
+| Pan | Drag the background, or the wheel. |
+| Zoom | Ctrl+wheel or pinch; `init(..., { wheel: "zoom" })` makes the plain wheel zoom. |
+| Fit | `graph.fit()`; done after loading unless `view.fit: false`. |
+| From code | `zoomTo(1.5)`, `centerOn(id)`, `getViewport()`, `setViewport({ x, y, zoom })`. |
+
+With `controls: true` the view shows zoom and fit buttons. The viewport isn't saved; store `getViewport()` yourself if you want it back.
+
+## Events
+
+```js
+graph.on("node_moved", ({ node_id, offset, position }) => save(node_id, { offset, position }));
+graph.attachEvent("onNodeClick", function (id, e) { console.log(this.serialize().nodes.find((n) => n.id === id)); });
+```
+
+Change events: `node_added`, `node_updated`, `node_moved`, `nodes_moved`, `node_reparented`, `node_reordered`, `node_removed`, `node_collapsed`, `node_expanded`, `nodes_collapsed`, `node_draggable_changed`, `edge_added`, `edge_updated`, `edge_removed`, `layer_changed`, `layout_changed`, `layout_reset`, `layout_frozen`, `viewport_changed`, `dragging_started`, `dragging_ended`, `save_failed`.
+
+User events: `onNodeClick`, `onNodeDblClick`, `onEdgeClick`, `onBackgroundClick`, `onNodeSelected`, `onEdgeSelected`.
+
+### Selection
+
+Click a node or edge to select it, Ctrl+Click (Cmd+Click) to add or remove one, click the background to clear. `getSelectedNodes()`, `select(id, add?)`, `clearSelection()`. `view.selection: false` turns it off.
+
+## Built-in menu
+
+`graph.init("graph_here", { controls: true })` gives users an editing UI without any code of yours:
+
+| Where | Items |
+|-------|-------|
+| A node: hover and click **⋯**, or right-click | Add child, Add sibling before / after, Rename, Link to… (on a layer), Collapse / Expand, Reset position, Delete |
+| An edge: right-click | Edit text, Move to layer, Delete |
+| The view: **☰** at the top left, or right-click the background | Add node, Layout, Layers (checkboxes), Reset layout, Fit |
+| Keyboard, with a node selected | Tab: add child · Enter: add sibling · F2: rename · Delete: delete · arrows: move the selection |
+
+A new node opens its name for editing at once. Deleting a node with children asks whether to delete them too or keep them under the node's parent. Every item goes through the normal API, so you get the same events, and with `api_url` it's saved.
+
+### Data for new nodes
+
+```js
+graph.init("graph_here", {
+    controls: true,
+    new_node({ kind, parent, index, siblings }) {        // kind: "child", "sibling" or "top"
+        const code = parent ? `${parent.code}.${siblings.length + 1}` : String(siblings.length + 1);
+        return { id: code, code, text: "New work package" };   // null cancels; a promise is fine
+    }
+});
+```
+
+Without `new_node`, nodes get ids `n1`, `n2`, ... and the text "New node".
+
+### Changing the items
+
+```js
+graph.templates.node_menu = (node, items) => [
+    ...items.filter((item) => item.id !== "delete" || !node.locked),   // no Delete on locked nodes
+    { id: "details", text: "Details…", action: (node) => openDetails(node.id) }
+];
+```
+
+`edge_menu(edge, items)` and `view_menu(items)` work the same. Translate the texts with `init(..., { texts: { add_child: "Legg til under", ... } })`. Pick parts with `controls: { menu: true, zoom: true, layers: false }`. Open the menus and editors from your own buttons with `openMenu({ node_id })`, `startRename(id)` and `startLink(id, layer)`.
+
+## Editing from code
+
+All edits apply at once and return a promise that settles when saved:
+
+```js
+await graph.addNode({ id: "1.3", text: "Launch" }, { parent: "1" });
+await graph.updateNode("1.3", { text: "Go live", owner: "Sam" });
+await graph.addEdge({ id: "d2", from: "1.2", to: "1.3" });
+await graph.removeNode("1.1", { children: "lift" });     // keep its children, under its parent
+```
+
+## Saving to a REST backend
+
+```js
+graph.init("graph_here", { api_url: "https://example.com/api" });
+graph.load("my-view-id");
+```
+
+Every change is sent to the [REST API](api/openapi.yaml) one at a time, with the view's `version` for optimistic concurrency. A failed save rolls the view back and fires `save_failed`; a conflict (409) re-renders from the server's copy.
+
+## Exporting as SVG
+
+`graph.toSVG()` returns the graph as an SVG document string.
+
+## Theming
+
+Set custom properties on `.grv` or any parent:
+
+| Property | Use |
+|----------|-----|
+| `--grv-bg` | Background. |
+| `--grv-node-fill`, `--grv-node-stroke`, `--grv-node-stroke-width`, `--grv-node-color` | Node defaults. |
+| `--grv-edge-stroke`, `--grv-edge-stroke-width` | Edge defaults. |
+| `--grv-label-color`, `--grv-label-font-size` | Outside labels. |
+| `--grv-selected` | Selection ring and selected edges. |
+| `--grv-drop` | Drop highlight. |
+| `--grv-font` | Font. |

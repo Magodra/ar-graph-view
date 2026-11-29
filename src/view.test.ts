@@ -1,0 +1,334 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
+import { GraphError } from "./model";
+import { click, drag, makeView, nodeEl } from "./test-utils";
+import type { GraphData } from "./types";
+import { GraphView } from "./view";
+
+const data = (): GraphData => ({
+  view: { id: "v1", name: "Example", layout: "tree" },
+  nodes: [
+    { id: 1, text: "Root" },
+    { id: 2, parent: 1, text: "Child A" },
+    { id: 3, parent: 1, text: "Child B" },
+    { id: 4, parent: 2, text: "Leaf" },
+  ],
+  edges: [{ id: "e1", from: 4, to: 3, text: "depends" }],
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+describe("rendering", () => {
+  it("draws nodes, tree edges, extra edges and the heading", () => {
+    const view = makeView();
+    view.parse(data());
+    expect(view.root.querySelectorAll(".grv-node")).toHaveLength(4);
+    expect(view.root.querySelectorAll(".grv-edge--tree")).toHaveLength(3);
+    expect(view.root.querySelectorAll('.grv-edge[data-id="e1"]')).toHaveLength(1);
+    expect(view.root.querySelector(".grv-title")?.textContent).toBe("Example");
+    expect(view.root.querySelector(".grv-edge-label")?.textContent).toBe("depends");
+    expect(nodeEl(view, 1).querySelector(".grv-body")?.textContent).toBe("Root");
+  });
+
+  it("fills body templates: strings from the data, functions, node_body", () => {
+    const view = makeView();
+    view.templates.bodies!.fn = (node) => `<i>${String(node.text)}!</i>`;
+    view.parse({
+      templates: { card: "<b>{{text}}</b>{{#owner}}<span>{{owner}}</span>{{/owner}}" },
+      view: { template: "card" },
+      nodes: [{ id: "a", text: "A<", owner: "Ana" }, { id: "b", text: "B", template: "fn" }],
+    });
+    expect(nodeEl(view, "a").querySelector(".grv-body")!.innerHTML).toBe("<b>A&lt;</b><span>Ana</span>");
+    expect(nodeEl(view, "b").querySelector(".grv-body")!.innerHTML).toBe("<i>B!</i>");
+    view.templates.node_body = (node) => (node.id === "a" ? "custom" : undefined);
+    view.render();
+    expect(nodeEl(view, "a").querySelector(".grv-body")!.textContent).toBe("custom");
+    expect(nodeEl(view, "b").querySelector(".grv-body")!.textContent).toBe("B!");
+  });
+
+  it("draws labels outside the frame, from the view, styles and nodes", () => {
+    const view = makeView();
+    view.parse({
+      view: { labels: { top_left: "#{{id}}", bottom_right: "{{score}}" } },
+      styles: { nodes: { quiet: { labels: { bottom_right: null } } } },
+      nodes: [{ id: "a", score: 87, labels: { top: "{{phase}}" }, phase: "QA" }, { id: "b", style: "quiet" }],
+    });
+    const a = nodeEl(view, "a");
+    expect(a.querySelector(".grv-label--top-left")?.textContent).toBe("#a");
+    expect(a.querySelector(".grv-label--bottom-right")?.textContent).toBe("87");
+    expect(a.querySelector(".grv-label--top")?.textContent).toBe("QA");
+    expect(nodeEl(view, "b").querySelector(".grv-label--bottom-right")).toBeNull();
+  });
+
+  it("sets style custom properties and the shape path", () => {
+    const view = makeView();
+    view.parse({ nodes: [{ id: "a", style: { shape: "diamond", fill: "red", width: 80, height: 40, class: "x" } }] });
+    const el = nodeEl(view, "a") as HTMLElement;
+    expect(el.style.getPropertyValue("--grv-node-fill")).toBe("red");
+    expect(el.classList.contains("x")).toBe(true);
+    expect(el.dataset.shape).toBe("diamond");
+    expect(el.querySelector("path")?.getAttribute("d")).toBe("M 40 0 L 80 20 L 40 40 L 0 20 Z");
+    expect(el.style.width).toBe("80px");
+  });
+
+  it("draws a registered shape", () => {
+    const view = makeView();
+    view.registerShape("tri", { polygon: (w, h) => [[w / 2, 0], [w, h], [0, h]] });
+    view.parse({ nodes: [{ id: "a", style: { shape: "tri", width: 20, height: 10 } }] });
+    expect(nodeEl(view, "a").querySelector("path")?.getAttribute("d")).toBe("M 10 0 L 20 10 L 0 10 Z");
+    expect(() => new GraphView(document.createElement("div")).parse({ nodes: [{ id: "a", style: { shape: "tri" } }] })).toThrow(/unknown shape/);
+  });
+
+  it("hides layers by layout type", () => {
+    const view = makeView();
+    const d = data();
+    d.link_layers = { tree: { layouts: ["hierarchy"] }, flow: { layouts: ["network"] } };
+    d.edges!.push({ id: "f", from: 2, to: 3, layer: "flow" });
+    view.parse(d);
+    expect(view.root.querySelectorAll(".grv-edge--tree")).toHaveLength(3);
+    expect(view.root.querySelector('.grv-edge[data-id="f"]')).toBeNull();
+    void view.setLayout("network");
+    expect(view.root.querySelectorAll(".grv-edge--tree")).toHaveLength(0);
+    expect(view.root.querySelector('.grv-edge[data-id="f"]')).not.toBeNull();
+  });
+});
+
+describe("editing", () => {
+  it("adds, updates and removes nodes with events", async () => {
+    const view = makeView();
+    view.parse(data());
+    const events: string[] = [];
+    view.on("node_added", (e) => events.push(`added ${String(e.node_id)} under ${String(e.parent)} at ${e.index}`));
+    view.on("node_updated", (e) => events.push(`updated ${String(e.node.text)} was ${String(e.old_node.text)}`));
+    view.on("node_removed", (e) => events.push(`removed ${e.removed.join(",")}`));
+    await view.addNode({ id: 5, text: "New" }, { parent: 1, index: 0 });
+    await view.updateNode(5, { text: "Renamed" });
+    expect(await view.updateNode(5, { text: "Renamed" })).toBe(false);
+    await view.removeNode(2);
+    expect(events).toEqual(["added 5 under 1 at 0", "updated Renamed was New", "removed 2,4"]);
+    expect(view.serialize().nodes.map((n) => n.id)).toEqual([1, 5, 3]);
+    expect(view.serialize().edges).toEqual([]);
+  });
+
+  it("rejects invalid edits without changing anything", async () => {
+    const view = makeView();
+    view.parse(data());
+    const before = view.serialize();
+    await expect(view.addNode({ id: 1 })).rejects.toThrow(GraphError);
+    await expect(view.updateNode(2, { style: "nope" })).rejects.toThrow(/unknown style/);
+    await expect(view.updateNode(2, { parent: 3 })).rejects.toThrow(/reparentNode/);
+    await expect(view.reparentNode(1, 4)).rejects.toThrow(/under itself/);
+    await expect(view.addEdge({ id: "x", from: 1, to: 99 })).rejects.toThrow(/unknown node/);
+    expect(view.serialize()).toEqual(before);
+  });
+
+  it("reparents and reorders", async () => {
+    const view = makeView();
+    view.parse(data());
+    const reparented = vi.fn();
+    view.on("node_reparented", reparented);
+    await view.reparentNode(4, 3);
+    expect(reparented).toHaveBeenCalledWith({ node_id: 4, parent: 3, old_parent: 2, index: 0 });
+    await view.moveNodeInOrder(3, 0);
+    expect(view.serialize().nodes.filter((n) => n.parent === 1).map((n) => n.id)).toEqual([3, 2]);
+  });
+
+  it("edges: add, update, remove", async () => {
+    const view = makeView();
+    view.parse(data());
+    await view.addEdge({ id: "e2", from: 2, to: 3, layer: "links" });
+    await view.updateEdge("e2", { text: "x" });
+    expect(view.root.querySelectorAll(".grv-edge-label")).toHaveLength(2);
+    await view.removeEdge("e2");
+    expect(view.serialize().edges!.map((e) => e.id)).toEqual(["e1"]);
+  });
+
+  it("moves, resets and freezes", async () => {
+    const view = makeView();
+    view.parse(data());
+    const moved = vi.fn();
+    view.on("node_moved", moved);
+    await view.moveNode(2, { offset: { x: 10, y: 5 } });
+    expect(moved).toHaveBeenCalledWith(expect.objectContaining({ node_id: 2, offset: { x: 10, y: 5 } }));
+    const box = view.getNodeBox(4)!;
+    await view.resetLayout();
+    expect(view.getNodeBox(4)!.x).toBe(box.x - 10);
+    expect(view.serialize().nodes.some((n) => n.offset)).toBe(false);
+    await view.setLayout("network");
+    const frozen = vi.fn();
+    view.on("layout_frozen", frozen);
+    await view.freezeLayout();
+    expect(frozen.mock.calls[0][0].nodes.map(Number).sort((a: number, b: number) => a - b)).toEqual([1, 2, 3, 4]);
+    expect(view.serialize().nodes.every((n) => n.position)).toBe(true);
+    expect(await view.freezeLayout()).toBe(false);
+  });
+
+  it("collapses and expands", async () => {
+    const view = makeView();
+    view.parse(data());
+    await view.collapse(2);
+    expect(nodeEl(view, 4)).toBeNull();
+    expect(nodeEl(view, 2).querySelector(".grv-toggle")?.textContent).toBe("+1");
+    // The edge from the hidden leaf now starts at its visible ancestor.
+    expect(view.root.querySelector('.grv-edge[data-id="e1"]')?.classList.contains("grv-edge--collapsed")).toBe(true);
+    await view.expand(2);
+    expect(nodeEl(view, 4)).not.toBeNull();
+    await view.collapseToDepth(0);
+    expect(view.root.querySelectorAll(".grv-node")).toHaveLength(1);
+    await view.expandAll();
+    expect(view.root.querySelectorAll(".grv-node")).toHaveLength(4);
+  });
+
+  it("layers: visibility and counts", async () => {
+    const view = makeView();
+    view.parse(data());
+    const changed = vi.fn();
+    view.on("layer_changed", changed);
+    expect(view.getLayers().map((l) => [l.name, l.edges])).toEqual([["tree", 3], ["links", 1]]);
+    await view.setLayerVisible("links", false);
+    expect(changed).toHaveBeenCalledWith({ layer: "links", visible: false });
+    expect(view.root.querySelector('.grv-edge[data-id="e1"]')).toBeNull();
+    expect(view.serialize().link_layers).toEqual({ links: { visible: false } });
+    await expect(view.setLayerVisible("x", true)).rejects.toThrow(/Unknown layer/);
+  });
+});
+
+describe("pointer", () => {
+  it("clicks select nodes and edges", () => {
+    const view = makeView();
+    view.parse(data());
+    const selected = vi.fn();
+    const clicked = vi.fn();
+    view.attachEvent("onNodeSelected", selected);
+    view.attachEvent("onNodeClick", clicked);
+    click(nodeEl(view, 2));
+    expect(view.getSelectedNodes()).toEqual([2]);
+    expect(clicked).toHaveBeenCalledWith(2, expect.anything());
+    click(nodeEl(view, 3), { ctrlKey: true });
+    expect(view.getSelectedNodes()).toEqual([2, 3]);
+    click(view.root.querySelector('.grv-edge[data-id="e1"] .grv-edge-hit')!);
+    expect(view.getSelectedEdges()).toEqual(["e1"]);
+    expect(view.getSelectedNodes()).toEqual([]);
+    click(view.root.querySelector(".grv-stage")!);
+    expect(view.getSelectedEdges()).toEqual([]);
+    expect(selected).toHaveBeenLastCalledWith([]);
+  });
+
+  it("dragging a node in a hierarchy stores an offset that carries its subtree", () => {
+    const view = makeView();
+    view.parse(data());
+    const before = view.getNodeBox(4)!;
+    const events: string[] = [];
+    view.on("dragging_started", () => events.push("start"));
+    view.on("node_moved", (e) => events.push(`moved ${JSON.stringify(e.offset)}`));
+    view.on("dragging_ended", (e) => events.push(`end ${e.dropped}`));
+    drag(nodeEl(view, 2), 40, 20);
+    expect(events).toEqual(["start", 'moved {"x":40,"y":20}', "end true"]);
+    expect(view.getNodeBox(4)!.x).toBe(before.x + 40);
+  });
+
+  it("dragging in a network freezes the others", () => {
+    const view = makeView();
+    const d = data();
+    d.view!.layout = "network";
+    view.parse(d);
+    const frozen = vi.fn();
+    view.on("layout_frozen", frozen);
+    const boxes = [1, 3, 4].map((id) => view.getNodeBox(id)!);
+    drag(nodeEl(view, 2), 30, 0);
+    expect(frozen.mock.calls[0][0].nodes.map(Number).sort((a: number, b: number) => a - b)).toEqual([1, 3, 4]);
+    expect([1, 3, 4].map((id) => view.getNodeBox(id)!.x)).toEqual(boxes.map((b) => b.x));
+  });
+
+  it("strict blocks drag as a whole; pinned nodes don't drag", () => {
+    const view = makeView();
+    view.parse({
+      nodes: [{ id: "r" }, { id: "d", parent: "r", layout: "list" }, { id: "d1", parent: "d" }, { id: "p", parent: "r", draggable: false }],
+    });
+    const moved = vi.fn();
+    view.on("node_moved", moved);
+    drag(nodeEl(view, "d1"), 50, 0);
+    expect(moved.mock.calls[0][0]).toMatchObject({ node_id: "d", offset: { x: 50, y: 0 } });
+    drag(nodeEl(view, "p"), 50, 0);
+    expect(moved).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape cancels a drag", () => {
+    const view = makeView();
+    view.parse(data());
+    const moved = vi.fn();
+    view.on("node_moved", moved);
+    const el = nodeEl(view, 2);
+    el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 0, button: 0 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 50, clientY: 0 }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    window.dispatchEvent(new MouseEvent("pointerup", { clientX: 50, clientY: 0 }));
+    expect(moved).not.toHaveBeenCalled();
+    expect(view.isDragging()).toBe(false);
+  });
+});
+
+describe("REST", () => {
+  const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+  it("loads a view and saves changes with the version", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push([url instanceof Request ? url.url : url.toString(), init]);
+      if (!init || init.method === "GET") return ok({ ...data(), version: 3 });
+      return ok({ version: 4, node: { id: 5, parent: 1, text: "From server" } });
+    });
+    const view = makeView({ api_url: "https://x.test/api/", fetch: fetch as unknown as typeof globalThis.fetch });
+    await view.load("v1");
+    await view.addNode({ id: 5, text: "New" }, { parent: 1 });
+    expect(calls[1][0]).toBe("https://x.test/api/views/v1/nodes");
+    expect(JSON.parse(calls[1][1]!.body as string)).toEqual({ node: { id: 5, text: "New", parent: 1 }, version: 3 });
+    expect(view.serialize().version).toBe(4);
+    expect(view.serialize().nodes.find((n) => n.id === 5)?.text).toBe("From server");
+  });
+
+  it("rolls back a failed save, cancels the ones behind it, and fires save_failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let fail = true;
+    const fetch = vi.fn(async () => (fail ? new Response("{}", { status: 500 }) : ok({ version: 2 })));
+    const view = makeView({ api_url: "/api", fetch: fetch as unknown as typeof globalThis.fetch });
+    view.parse(data());
+    const failed = vi.fn();
+    view.on("save_failed", failed);
+    const first = view.updateNode(2, { text: "X" });
+    const second = view.updateNode(3, { text: "Y" });
+    expect(view.serialize().nodes[1].text).toBe("X");
+    await expect(first).rejects.toBeInstanceOf(ApiError);
+    await expect(second).rejects.toThrow(/Cancelled/);
+    expect(view.serialize().nodes.map((n) => n.text)).toEqual(["Root", "Child A", "Child B", "Leaf"]);
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ action: "update_node", node_id: 2 }));
+    fail = false;
+    await expect(view.updateNode(2, { text: "Z" })).resolves.toBe(true);
+  });
+
+  it("re-renders from the body of a 409", async () => {
+    const server = { ...data(), version: 9, nodes: [{ id: 1, text: "Server root" }], edges: [] };
+    const fetch = vi.fn(async () => new Response(JSON.stringify(server), { status: 409 }));
+    const view = makeView({ api_url: "/api", fetch: fetch as unknown as typeof globalThis.fetch });
+    view.parse(data());
+    await expect(view.updateNode(2, { text: "X" })).rejects.toBeInstanceOf(ApiError);
+    expect(view.serialize()).toMatchObject({ version: 9, nodes: [{ id: 1, text: "Server root" }] });
+  });
+});
+
+describe("viewport", () => {
+  it("zooms and pans", () => {
+    const view = makeView();
+    view.parse(data());
+    const changed = vi.fn();
+    view.on("viewport_changed", changed);
+    view.setViewport({ x: 10, y: 20, zoom: 2 });
+    expect(view.getViewport()).toEqual({ x: 10, y: 20, zoom: 2 });
+    view.setViewport({ zoom: 100 });
+    expect(view.getViewport().zoom).toBe(4);
+    expect(changed).toHaveBeenCalled();
+  });
+});

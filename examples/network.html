@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - network</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+</head>
+<body>
+    <h1>Network</h1>
+    <p>A system map with the force-directed <code>network</code> layout. Services are circles, data stores hexagons, external systems diamonds. Edges have arrows and labels; asynchronous ones are dashed. The first drag freezes the layout, storing every node's position, so only the dragged node moves. "Reset layout" clears the positions and lays the network out again; a different seed gives a different arrangement.</p>
+    <p class="controls">
+        <label>Seed <input type="number" id="seed" value="1" min="1" style="width: 5em;"></label>
+        <label>Link distance <input type="range" id="distance" min="40" max="260" value="90"></label>
+        <label><input type="checkbox" id="freeze" checked> Freeze on drag</label>
+        <button id="reset">Reset layout</button>
+        <span id="status"></span>
+    </p>
+    <div id="graph_here" style="height: 600px;"></div>
+    <script>
+        graph.init("graph_here", { controls: true, wheel: "zoom" });
+
+        graph.parse({
+            view: {
+                name: "Shop platform",
+                layout: { type: "network", seed: 1, link_distance: 90 },
+                node_style: "service",
+                edge_style: "sync",
+                labels: { bottom: "{{tech}}" }
+            },
+            styles: {
+                nodes: {
+                    service:  { shape: "circle", width: 104, padding: 4, fill: "#ddf4ff", stroke: "#0969da" },
+                    store:    { shape: "hexagon", width: 120, height: 56, fill: "#fff8c5", stroke: "#9a6700" },
+                    external: { shape: "diamond", width: 110, height: 70, fill: "#ffebe9", stroke: "#cf222e" },
+                    client:   { shape: "pill", fill: "#dafbe1", stroke: "#1a7f37" }
+                },
+                edges: {
+                    sync:  { stroke: "#57606a", routing: "straight", target_arrow: "arrow" },
+                    async: { stroke: "#8250df", dash: "dashed", routing: "curved", target_arrow: "open" },
+                    data:  { stroke: "#9a6700", routing: "straight", source_arrow: "circle", target_arrow: "none" }
+                }
+            },
+            nodes: [
+                { id: "web",      text: "Web shop", style: "client", tech: "React" },
+                { id: "app",      text: "Mobile app", style: "client", tech: "Swift / Kotlin" },
+                { id: "gateway",  text: "API gateway", tech: "Envoy" },
+                { id: "catalog",  text: "Catalog", tech: "Go" },
+                { id: "cart",     text: "Cart", tech: "Node" },
+                { id: "orders",   text: "Orders", tech: "Java" },
+                { id: "payments", text: "Payments", tech: "Java" },
+                { id: "notify",   text: "Notify", tech: "Python" },
+                { id: "catalogdb", text: "Catalog DB", style: "store", tech: "PostgreSQL" },
+                { id: "orderdb",   text: "Order DB", style: "store", tech: "PostgreSQL" },
+                { id: "queue",     text: "Event bus", style: "store", tech: "Kafka" },
+                { id: "psp",       text: "Payment provider", style: "external" },
+                { id: "mail",      text: "Mail service", style: "external" }
+            ],
+            edges: [
+                { id: "a1", from: "web", to: "gateway", text: "HTTPS" },
+                { id: "a2", from: "app", to: "gateway", text: "HTTPS" },
+                { id: "a3", from: "gateway", to: "catalog" },
+                { id: "a4", from: "gateway", to: "cart" },
+                { id: "a5", from: "gateway", to: "orders" },
+                { id: "a6", from: "orders", to: "payments" },
+                { id: "a7", from: "payments", to: "psp", text: "REST" },
+                { id: "d1", from: "catalog", to: "catalogdb", style: "data" },
+                { id: "d2", from: "orders", to: "orderdb", style: "data" },
+                { id: "q1", from: "orders", to: "queue", style: "async", text: "order.created" },
+                { id: "q2", from: "queue", to: "notify", style: "async" },
+                { id: "q3", from: "notify", to: "mail", text: "SMTP" }
+            ]
+        });
+
+        // Change one layout option, keeping the others.
+        const setOption = (patch) => {
+            const layout = { ...graph.serialize().view.layout, ...patch };
+            void graph.setLayout(layout);
+        };
+        document.getElementById("seed").addEventListener("change", (e) => setOption({ seed: Number(e.target.value) }));
+        document.getElementById("distance").addEventListener("change", (e) => setOption({ link_distance: Number(e.target.value) }));
+        document.getElementById("freeze").addEventListener("change", (e) => setOption({ freeze: e.target.checked ? "on_drag" : "never" }));
+        document.getElementById("reset").addEventListener("click", () => void graph.resetLayout());
+
+        graph.on("layout_frozen", ({ nodes }) => {
+            document.getElementById("status").textContent = `Layout frozen: ${nodes.length} positions stored.`;
+        });
+        graph.on("layout_reset", () => {
+            document.getElementById("status").textContent = "Layout reset.";
+        });
+    </script>
+</body>
+</html>

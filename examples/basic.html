@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - basic example</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+</head>
+<body>
+    <h1>Basic graph</h1>
+    <p>A small hierarchy with one extra edge. Drag a node to move it: in the hierarchy its children come along and the move is kept as an offset; in the network it is kept as a position. Drag the background to pan, Ctrl+wheel to zoom. Click a node or edge to select it.</p>
+    <p class="controls">
+        <label>Layout
+            <select id="layout">
+                <option value="tree">tree</option>
+                <option value="list">list</option>
+                <option value="network">network</option>
+            </select>
+        </label>
+        <label>Direction
+            <select id="direction">
+                <option>down</option><option>right</option><option>up</option><option>left</option>
+            </select>
+        </label>
+        <button id="reset">Reset layout</button>
+        <button id="fit">Fit</button>
+        <span id="clicked">Nothing clicked yet.</span>
+    </p>
+    <div id="graph_here" style="height: 460px;"></div>
+    <h2>Events</h2>
+    <pre id="log"></pre>
+    <script>
+        graph.init("graph_here", { controls: true });
+        graph.parse({
+            view: { name: "Example", layout: "tree" },
+            nodes: [
+                { id: 1, text: "Root" },
+                { id: 2, parent: 1, text: "Child A" },
+                { id: 3, parent: 1, text: "Child B" },
+                { id: 4, parent: 2, text: "Leaf A1" },
+                { id: 5, parent: 2, text: "Leaf A2" },
+                { id: 6, parent: 3, text: "Leaf B1" }
+            ],
+            edges: [
+                { id: "e1", from: 4, to: 3, text: "depends on", style: { routing: "curved" } }
+            ]
+        });
+
+        const log = (name, e) => {
+            const el = document.getElementById("log");
+            el.textContent = `${name} ${JSON.stringify(e)}\n` + el.textContent;
+        };
+        for (const name of ["node_moved", "nodes_moved", "layout_changed", "layout_reset", "layout_frozen", "node_collapsed", "node_expanded"]) {
+            graph.on(name, (e) => log(name, e));
+        }
+
+        // A layout as a preset name, or as an object with options.
+        const applyLayout = () => {
+            const preset = document.getElementById("layout").value;
+            const direction = document.getElementById("direction").value;
+            void graph.setLayout(preset === "network" ? "network" : { preset, direction });
+            graph.fit();
+        };
+        document.getElementById("layout").addEventListener("change", applyLayout);
+        document.getElementById("direction").addEventListener("change", applyLayout);
+        document.getElementById("reset").addEventListener("click", () => void graph.resetLayout());
+        document.getElementById("fit").addEventListener("click", () => graph.fit());
+
+        // Inside a `function` handler, `this` is the graph view.
+        graph.attachEvent("onNodeClick", function (id) {
+            const node = this.serialize().nodes.find((n) => n.id === id);
+            document.getElementById("clicked").textContent = `Clicked node "${node.text}" (id=${id}).`;
+        });
+        graph.attachEvent("onEdgeClick", function (id) {
+            document.getElementById("clicked").textContent = `Clicked edge ${id}.`;
+        });
+    </script>
+</body>
+</html>

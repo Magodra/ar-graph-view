@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - organization chart</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+    <style>
+        .person { display: flex; gap: 8px; align-items: center; }
+        .person .avatar {
+            flex: none; width: 32px; height: 32px; border-radius: 50%;
+            display: grid; place-items: center; font-size: 12px; font-weight: 600;
+            color: #fff; background: var(--team-color, #57606a);
+        }
+        .person .name { font-weight: 600; }
+        .person .title { font-size: 12px; opacity: 0.75; }
+        .grv-label--top-left { font-family: ui-monospace, monospace; font-size: 11px; }
+        .grv-label--bottom-right { font-weight: 600; }
+        .grv-label.score-high { color: #1a7f37; }
+        .grv-label.score-low { color: #cf222e; }
+    </style>
+</head>
+<body>
+    <h1>Organization chart</h1>
+    <p>The <code>org</code> preset: managers side by side, people without reports in a column under their manager. Executives are octagons. The body is a function template that draws initials and the title; the employee id is shown above each node at the left, the score below it at the right, colored by a label class template. Vacant positions use a dashed style. Dotted edges are dotted-line reports. Reparenting is on: hold a dragged person over another to move them in the organization.</p>
+    <p class="controls">
+        <label><input type="checkbox" id="reparent" checked> Reparent by drag</label>
+        <button id="collapse">Collapse to directors</button>
+        <button id="expand">Expand all</button>
+        <span id="status"></span>
+    </p>
+    <div id="graph_here" style="height: 640px;"></div>
+    <script>
+        graph.init("graph_here", { controls: true });
+
+        const initials = (name) => name.split(" ").map((w) => w[0]).join("").slice(0, 2);
+        const teamColors = { exec: "#0969da", tech: "#8250df", sales: "#bf3989", ops: "#1a7f37" };
+
+        // A function body template: returns a DOM node. Escape data with escapeHtml if you build HTML strings.
+        graph.templates.bodies.person = (node) => {
+            const el = document.createElement("div");
+            el.className = "person";
+            el.style.setProperty("--team-color", teamColors[node.team] ?? "#57606a");
+            el.innerHTML = `<div class="avatar">${graph.escapeHtml(node.vacant ? "?" : initials(node.text))}</div>` +
+                `<div><div class="name">${graph.escapeHtml(node.vacant ? "Open position" : node.text)}</div>` +
+                `<div class="title">${graph.escapeHtml(node.title)}</div></div>`;
+            return el;
+        };
+        graph.templates.label_class = (node, position) =>
+            position === "bottom_right" && node.score != null ? (node.score >= 80 ? "score-high" : node.score < 60 ? "score-low" : "") : "";
+
+        graph.parse({
+            view: {
+                name: "Acme Ltd.",
+                layout: { preset: "org", level_gap: 56 },
+                template: "person",
+                node_style: "person",
+                labels: { top_left: "#{{employee_id}}", bottom_right: "{{score}}" },
+                reparent: true
+            },
+            styles: {
+                nodes: {
+                    person:    { shape: "rounded", width: 200, padding: 8 },
+                    executive: { shape: "octagon", width: 220, fill: "#ddf4ff", stroke: "#0969da", stroke_width: 2 },
+                    vacant:    { dash: "dashed", fill: "transparent", labels: { bottom_right: null } }
+                },
+                edges: {
+                    tree:   { stroke: "#8c959f" },
+                    dotted: { dash: "dotted", stroke: "#8250df", routing: "curved", target_arrow: "open" }
+                }
+            },
+            nodes: [
+                { id: "ceo", text: "Kim Berg", title: "Chief Executive Officer", team: "exec", employee_id: "0001", score: 91, style: "executive" },
+                { id: "cto", parent: "ceo", text: "Ola Dahl", title: "Chief Technology Officer", team: "tech", employee_id: "0007", score: 84, style: "executive" },
+                { id: "cso", parent: "ceo", text: "Rita Lund", title: "Chief Sales Officer", team: "sales", employee_id: "0012", score: 77, style: "executive" },
+                { id: "coo", parent: "ceo", text: "Per Moe", title: "Chief Operating Officer", team: "ops", employee_id: "0015", score: 88, style: "executive" },
+                { id: "dev", parent: "cto", text: "Eva Strand", title: "Head of Development", team: "tech", employee_id: "0103", score: 82 },
+                { id: "dev1", parent: "dev", text: "Ali Noor", title: "Senior Developer", team: "tech", employee_id: "0141", score: 93 },
+                { id: "dev2", parent: "dev", text: "Ben Fox", title: "Developer", team: "tech", employee_id: "0152", score: 58 },
+                { id: "dev3", parent: "dev", title: "Developer", team: "tech", employee_id: "—", vacant: true, style: "vacant" },
+                { id: "ux", parent: "cto", text: "Lin Park", title: "UX Lead", team: "tech", employee_id: "0118", score: 79 },
+                { id: "ux1", parent: "ux", text: "Tom Hart", title: "Designer", team: "tech", employee_id: "0160", score: 71 },
+                { id: "s1", parent: "cso", text: "Nina Roy", title: "Key Account Manager", team: "sales", employee_id: "0201", score: 86 },
+                { id: "s2", parent: "cso", text: "Omar Said", title: "Account Manager", team: "sales", employee_id: "0214", score: 64 },
+                { id: "s3", parent: "cso", text: "Ida Wolf", title: "Sales Support", team: "sales", employee_id: "0230", score: 52 },
+                { id: "o1", parent: "coo", text: "Jan Ek", title: "Finance Manager", team: "ops", employee_id: "0301", score: 80 },
+                { id: "o2", parent: "coo", text: "Sara Vik", title: "HR Manager", team: "ops", employee_id: "0305", score: 75 }
+            ],
+            edges: [
+                { id: "r1", from: "ux1", to: "s1", style: "dotted", text: "supports" }
+            ]
+        });
+
+        document.getElementById("reparent").addEventListener("change", (e) => {
+            const next = graph.serialize();
+            next.view.reparent = e.target.checked;
+            graph.parse(next);
+        });
+        document.getElementById("collapse").addEventListener("click", () => void graph.collapseToDepth(2));
+        document.getElementById("expand").addEventListener("click", () => void graph.expandAll());
+        graph.on("node_reparented", ({ node_id, parent, old_parent }) => {
+            document.getElementById("status").textContent = `${node_id} now reports to ${parent} (was ${old_parent}).`;
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - work breakdown structure</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+    <style>
+        /* Classes used by the "wbs" body template below. */
+        .wbs-name { font-weight: 600; }
+        .wbs-owner { font-size: 12px; opacity: 0.75; }
+        .wbs-progress { height: 4px; margin-top: 6px; border-radius: 2px; background: #d0d7de; overflow: hidden; }
+        .wbs-progress > span { display: block; height: 100%; background: #1a7f37; }
+        /* Late work packages, from the node_class template. */
+        .grv-node.late { --grv-node-stroke: #cf222e; --grv-node-stroke-width: 2px; }
+        .grv-label--bottom-right { font-variant-numeric: tabular-nums; }
+    </style>
+</head>
+<body>
+    <h1>Work breakdown structure</h1>
+    <p>The <code>wbs</code> preset puts the project and its phases across and the work packages of each phase in a column below it. Each node's body comes from the string template <code>wbs</code> in the data; the WBS code is a label above the node at its left edge, and the cost a label below it at its right edge. Late packages get a red frame from a class template.</p>
+    <p><b>Link layers.</b> The graph has three sets of links: the breakdown itself (the parent links, layer <code>tree</code>), <i>Dependencies</i> (red, dashed, shown in both layouts) and <i>Hand-offs</i> between the people doing the work (purple, shown only in the network). Switch to "Network" and the breakdown lines disappear; the packages are pulled together by dependencies and hand-offs instead. Turn layers on and off in the menu (☰, top left).</p>
+    <p><b>Editing.</b> The built-in menu is on: hover a node and click <b>⋯</b> (or right-click it) to add a child or a sibling, rename, link it to another node on a layer of your choice, or delete it. With a node selected: Tab adds a child, Enter a sibling, F2 renames, Delete removes. New nodes get the next WBS code from <code>new_node</code>.</p>
+    <p class="controls">
+        <label>Show as
+            <select id="layout">
+                <option value="wbs">Breakdown (wbs)</option>
+                <option value="network">Network</option>
+            </select>
+        </label>
+        <button id="depth1">Phases only</button>
+        <button id="all">Expand all</button>
+        <span id="status"></span>
+    </p>
+    <div id="graph_here" style="height: 640px;"></div>
+    <script>
+        // The next code under a parent: one more than the highest last part among its children.
+        const nextCode = (parentCode, siblings) => {
+            const last = siblings.map((n) => Number(String(n.code).split(".").pop()) || 0);
+            const n = Math.max(0, ...last) + 1;
+            return parentCode ? `${parentCode}.${n}` : String(n);
+        };
+
+        graph.init("graph_here", {
+            controls: true,
+            // Data for nodes the built-in menu creates. Codes of later siblings aren't renumbered here.
+            new_node({ parent, siblings }) {
+                const code = nextCode(parent?.code, siblings);
+                return { id: code, code, text: "New work package", progress: 0 };
+            }
+        });
+
+        // Class templates follow the data; graph.render() redraws after changing them.
+        graph.templates.node_class = (node) => (node.status === "late" ? "late" : "");
+        // The project root can't be deleted: remove that item from its menu.
+        graph.templates.node_menu = (node, items) => (node.parent == null ? items.filter((i) => i.id !== "delete") : items);
+
+        graph.parse({
+            view: {
+                name: "Website relaunch",
+                layout: "wbs",
+                template: "wbs",
+                node_style: "package",
+                labels: { top_left: "{{code}}", bottom_right: "{{cost}}" }
+            },
+            styles: {
+                nodes: {
+                    project: { shape: "octagon", fill: "#ddf4ff", stroke: "#0969da", stroke_width: 2, width: 200 },
+                    phase:   { shape: "rounded", fill: "#f6f8fa", stroke: "#57606a", width: 170 },
+                    package: { shape: "rect", width: 170, padding: 8 }
+                },
+                edges: {
+                    tree:       { stroke: "#8c959f" },
+                    dependency: { stroke: "#cf222e", dash: "dashed", routing: "curved", target_arrow: "arrow" },
+                    handoff:    { stroke: "#8250df", stroke_width: 2, routing: "straight", target_arrow: "open" }
+                }
+            },
+            // Three link layers: the breakdown only in hierarchies, dependencies everywhere, hand-offs only in networks.
+            link_layers: {
+                tree: { text: "Breakdown", layouts: ["hierarchy"] },
+                deps: { text: "Dependencies", style: "dependency" },
+                handoffs: { text: "Hand-offs", style: "handoff", layouts: ["network"] }
+            },
+            templates: {
+                wbs: "<div class='wbs-name'>{{text}}</div>" +
+                     "{{#owner}}<div class='wbs-owner'>{{owner}}</div>{{/owner}}" +
+                     "{{#progress}}<div class='wbs-progress'><span style='width: {{progress}}%'></span></div>{{/progress}}"
+            },
+            nodes: [
+                { id: "1",     code: "1",     text: "Website relaunch", style: "project", owner: "Mia Holm", cost: "€ 84 000" },
+                { id: "1.1",   code: "1.1",   parent: "1",   text: "Discovery", style: "phase", cost: "€ 12 000", progress: 100 },
+                { id: "1.1.1", code: "1.1.1", parent: "1.1", text: "Stakeholder interviews", owner: "Ana", cost: "€ 4 000", progress: 100 },
+                { id: "1.1.2", code: "1.1.2", parent: "1.1", text: "Analytics review", owner: "Jon", cost: "€ 3 000", progress: 100 },
+                { id: "1.1.3", code: "1.1.3", parent: "1.1", text: "Requirements", owner: "Ana", cost: "€ 5 000", progress: 100 },
+                { id: "1.2",   code: "1.2",   parent: "1",   text: "Design", style: "phase", cost: "€ 22 000", progress: 60 },
+                { id: "1.2.1", code: "1.2.1", parent: "1.2", text: "Information architecture", owner: "Lee", cost: "€ 6 000", progress: 100 },
+                { id: "1.2.2", code: "1.2.2", parent: "1.2", text: "Visual design", owner: "Lee", cost: "€ 10 000", progress: 50, status: "late" },
+                { id: "1.2.3", code: "1.2.3", parent: "1.2", text: "Prototype testing", owner: "Sam", cost: "€ 6 000", progress: 20 },
+                { id: "1.3",   code: "1.3",   parent: "1",   text: "Build", style: "phase", cost: "€ 38 000", progress: 10 },
+                { id: "1.3.1", code: "1.3.1", parent: "1.3", text: "CMS setup", owner: "Kai", cost: "€ 8 000", progress: 30 },
+                { id: "1.3.2", code: "1.3.2", parent: "1.3", text: "Templates", owner: "Kai", cost: "€ 16 000" },
+                { id: "1.3.3", code: "1.3.3", parent: "1.3", text: "Content migration", owner: "Jon", cost: "€ 14 000" },
+                { id: "1.4",   code: "1.4",   parent: "1",   text: "Launch", style: "phase", cost: "€ 12 000" },
+                { id: "1.4.1", code: "1.4.1", parent: "1.4", text: "Acceptance test", owner: "Sam", cost: "€ 5 000" },
+                { id: "1.4.2", code: "1.4.2", parent: "1.4", text: "Go live", owner: "Mia", cost: "€ 2 000", style: ["package", { shape: "pill" }] },
+                { id: "1.4.3", code: "1.4.3", parent: "1.4", text: "Hypercare", owner: "Kai", cost: "€ 5 000" }
+            ],
+            edges: [
+                { id: "d1", layer: "deps", from: "1.1.3", to: "1.2.1" },
+                { id: "d2", layer: "deps", from: "1.2.3", to: "1.3.2" },
+                { id: "d3", layer: "deps", from: "1.3.3", to: "1.4.1", text: "FS +2d" },
+                { id: "h1", layer: "handoffs", from: "1.1.1", to: "1.1.3", text: "Ana" },
+                { id: "h2", layer: "handoffs", from: "1.2.1", to: "1.2.2", text: "Lee" },
+                { id: "h3", layer: "handoffs", from: "1.3.1", to: "1.3.2", text: "Kai" },
+                { id: "h4", layer: "handoffs", from: "1.3.2", to: "1.4.3", text: "Kai" },
+                { id: "h5", layer: "handoffs", from: "1.1.2", to: "1.3.3", text: "Jon" },
+                { id: "h6", layer: "handoffs", from: "1.2.3", to: "1.4.1", text: "Sam" }
+            ]
+        });
+
+        // The hierarchy always uses the parent links; the network is pulled by the layers named in `links`.
+        document.getElementById("layout").addEventListener("change", (e) => {
+            void graph.setLayout(e.target.value === "network" ? { type: "network", links: ["deps", "handoffs"] } : "wbs");
+            graph.fit();
+        });
+        document.getElementById("depth1").addEventListener("click", () => void graph.collapseToDepth(1));
+        document.getElementById("all").addEventListener("click", () => void graph.expandAll());
+
+        const status = (text) => { document.getElementById("status").textContent = text; };
+        graph.on("node_added", ({ node }) => status(`Added ${node.code} "${node.text}".`));
+        graph.on("node_updated", ({ node }) => status(`Renamed ${node.code} to "${node.text}".`));
+        graph.on("node_removed", ({ removed }) => status(`Removed ${removed.join(", ")}.`));
+        graph.on("edge_added", ({ edge }) => status(`Linked ${edge.from} → ${edge.to} on ${edge.layer}.`));
+        graph.on("layer_changed", ({ layer, visible }) => status(`${layer} ${visible ? "shown" : "hidden"}.`));
+    </script>
+</body>
+</html>

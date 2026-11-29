@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - layouts inside layouts</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+</head>
+<body>
+    <h1>Layouts inside layouts</h1>
+    <p>The departments are placed by a <code>network</code> layout, pulled together by the collaboration edges between them. Each department has its own layout for its people, a sub-block that the network treats as one box:</p>
+    <ul>
+        <li><b>Engineering</b>: <code>org</code>, strict. Drag any person and the whole department moves.</li>
+        <li><b>Support</b>: <code>list</code>, strict, an indented outline.</li>
+        <li><b>Marketing</b>: <code>grid</code> with two columns, strict.</li>
+        <li><b>Research</b>: <code>tree</code>, not strict (<code>strict: false</code>): people can be moved inside it, kept as offsets. Drag its head to move the department.</li>
+    </ul>
+    <p class="controls">
+        <label><input type="checkbox" id="strict" checked> Engineering strict</label>
+        <label>Support layout
+            <select id="support">
+                <option value="team">list (named layout "team")</option>
+                <option value="org">org</option>
+                <option value="grid">grid</option>
+            </select>
+        </label>
+        <button id="reset">Reset layout</button>
+    </p>
+    <div id="graph_here" style="height: 680px;"></div>
+    <script>
+        graph.init("graph_here", { controls: true });
+
+        graph.parse({
+            view: {
+                name: "Departments",
+                layout: { type: "network", link_distance: 160 },
+                node_style: "person",
+                labels: { top_left: "{{id}}" }
+            },
+            styles: {
+                nodes: {
+                    person: { shape: "rounded", width: 140 },
+                    department: { shape: "octagon", width: 170, fill: "#ddf4ff", stroke: "#0969da", stroke_width: 2, labels: { top_left: null, bottom: "{{size}} people" } }
+                },
+                edges: {
+                    tree: { stroke: "#8c959f" },
+                    works_with: { stroke: "#bf3989", dash: "dashed", routing: "curved", source_arrow: "arrow", target_arrow: "arrow" }
+                }
+            },
+            layouts: {
+                team: { preset: "list", strict: true, indent: 20 }
+            },
+            nodes: [
+                { id: "eng", text: "Engineering", style: "department", size: 6, layout: { preset: "org", strict: true } },
+                { id: "e1", parent: "eng", text: "Platform lead" },
+                { id: "e2", parent: "e1", text: "Backend dev" },
+                { id: "e3", parent: "e1", text: "SRE" },
+                { id: "e4", parent: "eng", text: "Apps lead" },
+                { id: "e5", parent: "e4", text: "iOS dev" },
+                { id: "e6", parent: "e4", text: "Android dev" },
+
+                { id: "sup", text: "Support", style: "department", size: 4, layout: "team" },
+                { id: "s1", parent: "sup", text: "1st line" },
+                { id: "s2", parent: "s1", text: "Agent A" },
+                { id: "s3", parent: "s1", text: "Agent B" },
+                { id: "s4", parent: "sup", text: "2nd line" },
+
+                { id: "mkt", text: "Marketing", style: "department", size: 4, layout: { preset: "grid", columns: 2 } },
+                { id: "m1", parent: "mkt", text: "Brand" },
+                { id: "m2", parent: "mkt", text: "Content" },
+                { id: "m3", parent: "mkt", text: "Growth" },
+                { id: "m4", parent: "mkt", text: "Events" },
+
+                { id: "res", text: "Research", style: "department", size: 3, layout: { preset: "tree", strict: false } },
+                { id: "r1", parent: "res", text: "Data science" },
+                { id: "r2", parent: "res", text: "User research", offset: { x: 0, y: 30 } },
+                { id: "r3", parent: "r1", text: "ML engineer" }
+            ],
+            edges: [
+                // Edges between members of different blocks are routed across the blocks.
+                { id: "w1", from: "eng", to: "sup", style: "works_with" },
+                { id: "w2", from: "eng", to: "res", style: "works_with" },
+                { id: "w3", from: "mkt", to: "res", style: "works_with" },
+                { id: "w4", from: "s4", to: "e3", style: "works_with", text: "escalations" }
+            ]
+        });
+
+        document.getElementById("strict").addEventListener("change", (e) => {
+            void graph.setLayout({ preset: "org", strict: e.target.checked }, "eng");
+        });
+        document.getElementById("support").addEventListener("change", (e) => {
+            const value = e.target.value;
+            void graph.setLayout(value === "team" ? "team" : { preset: value, strict: true }, "sup");
+        });
+        document.getElementById("reset").addEventListener("click", () => void graph.resetLayout());
+        graph.on("node_moved", (e) => console.log("node_moved", e));
+    </script>
+</body>
+</html>

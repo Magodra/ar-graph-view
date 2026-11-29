@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - examples</title>
+    <link href="examples.css" rel="stylesheet">
+</head>
+<body>
+    <h1>Graph view examples</h1>
+    <p class="note">Run <code>npm run dev</code> to open these against the source, or <code>npm run build</code> and open the files directly.</p>
+    <ul>
+        <li><a href="basic.html">Basic</a>: a small hierarchy with an extra edge; switch between layouts and directions, drag nodes, reset the layout, and see the events.</li>
+        <li><a href="wbs.html">Work breakdown structure</a>: the <code>wbs</code> preset, a string body template with owner and progress, the WBS code above each node and the cost below it; link layers (breakdown, dependencies, and hand-offs used when shown as a network); and the built-in editing menu (add child or sibling, rename, link, delete) with WBS codes from <code>new_node</code>.</li>
+        <li><a href="org-chart.html">Organization chart</a>: the <code>org</code> preset, octagons for executives, a function body template with initials, employee id at the top left and score at the bottom right, vacant positions, collapsing.</li>
+        <li><a href="network.html">Network</a>: a force-directed system map with circles and hexagons, arrows and edge labels; drag to freeze the layout, or reset it.</li>
+        <li><a href="mixed.html">Layouts inside layouts</a>: a network of departments, each a strict sub-hierarchy (<code>org</code>, <code>list</code>, <code>grid</code>) that moves as one block, and one non-strict block.</li>
+        <li><a href="shapes.html">Shapes and edge styles</a>: every node shape, dash and arrow, styled both from the data and from CSS classes.</li>
+        <li><a href="custom-shapes.html">Your own shapes</a>: a star, a tag and a cloud registered with <code>registerShape</code>, with shape options and CSS styling.</li>
+    </ul>
+</body>
+</html>

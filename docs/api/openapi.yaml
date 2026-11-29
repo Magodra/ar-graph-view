@@ -1,0 +1,413 @@
+openapi: 3.1.0
+info:
+  title: ar-graph-view REST API
+  version: 0.1.0
+  description: |
+    Optional backend for ar-graph-view (status: design). Turn it on with
+    `graph.init(container, { api_url })`; all paths are relative to `api_url`.
+
+    Every change carries the view `version` the client last saw (query parameter for
+    DELETE) and every 200 response returns the new `version`. The client applies changes
+    at once, sends them one at a time in order, rolls back on error, and re-renders from
+    the body of a 409.
+
+paths:
+  /views/{view_id}:
+    parameters: [{ $ref: "#/components/parameters/ViewId" }]
+    get:
+      summary: Load a view
+      operationId: getView
+      responses:
+        "200": { description: The whole view, content: { application/json: { schema: { $ref: "#/components/schemas/GraphData" } } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      summary: Change view settings (name, root layout, defaults)
+      operationId: patchView
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Versioned"
+                - type: object
+                  properties:
+                    name: { type: string }
+                    layout: { $ref: "#/components/schemas/LayoutRef" }
+                    labels: { $ref: "#/components/schemas/Labels" }
+                    template: { type: [string, "null"] }
+                    node_style: { $ref: "#/components/schemas/StyleRef" }
+                    edge_style: { $ref: "#/components/schemas/StyleRef" }
+                    link_layers:
+                      type: object
+                      description: Layer visibility, by layer name (only `visible` in this version).
+                      additionalProperties:
+                        type: object
+                        properties: { visible: { type: boolean } }
+                        additionalProperties: false
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, view]
+                properties:
+                  version: { type: integer }
+                  view: { $ref: "#/components/schemas/ViewSettings" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /views/{view_id}/nodes:
+    parameters: [{ $ref: "#/components/parameters/ViewId" }]
+    post:
+      summary: Add a node
+      operationId: addNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Versioned"
+                - type: object
+                  required: [node]
+                  properties:
+                    node: { $ref: "#/components/schemas/Node" }
+                    index: { type: integer, minimum: 0, description: Position among its siblings; default last. }
+      responses:
+        "200": { $ref: "#/components/responses/NodeSaved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    patch:
+      summary: Change several nodes at once (multi-node moves, reset, freeze, collapse to depth)
+      operationId: patchNodes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Versioned"
+                - type: object
+                  required: [nodes]
+                  properties:
+                    nodes:
+                      type: array
+                      items:
+                        allOf:
+                          - type: object
+                            required: [id]
+                            properties: { id: { $ref: "#/components/schemas/Id" } }
+                          - $ref: "#/components/schemas/NodePatch"
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, nodes]
+                properties:
+                  version: { type: integer }
+                  nodes: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /views/{view_id}/nodes/{node_id}:
+    parameters:
+      - $ref: "#/components/parameters/ViewId"
+      - { name: node_id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Change a node (fields, parent, order, layout, collapse, move, pin)
+      operationId: patchNode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Versioned"
+                - $ref: "#/components/schemas/NodePatch"
+      responses:
+        "200": { $ref: "#/components/responses/NodeSaved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      summary: Remove a node and its edges
+      operationId: removeNode
+      parameters:
+        - $ref: "#/components/parameters/Version"
+        - name: children
+          in: query
+          schema: { type: string, enum: [remove, lift], default: remove }
+          description: Remove the node's descendants too, or lift its children to its parent.
+      responses:
+        "200":
+          description: Removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, removed, edges, nodes]
+                properties:
+                  version: { type: integer }
+                  removed: { type: array, items: { $ref: "#/components/schemas/Id" }, description: Ids of removed nodes. }
+                  edges: { type: array, items: { $ref: "#/components/schemas/Id" }, description: Ids of removed edges. }
+                  nodes: { type: array, items: { $ref: "#/components/schemas/Node" }, description: Lifted children, with their new parent. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /views/{view_id}/edges:
+    parameters: [{ $ref: "#/components/parameters/ViewId" }]
+    post:
+      summary: Add an edge
+      operationId: addEdge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Versioned"
+                - type: object
+                  required: [edge]
+                  properties:
+                    edge: { $ref: "#/components/schemas/Edge" }
+      responses:
+        "200": { $ref: "#/components/responses/EdgeSaved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+
+  /views/{view_id}/edges/{edge_id}:
+    parameters:
+      - $ref: "#/components/parameters/ViewId"
+      - { name: edge_id, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Change an edge
+      operationId: patchEdge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Versioned"
+                - type: object
+                  description: Only the fields that change; null clears an optional field or removes a custom attribute.
+                  properties:
+                    from: { $ref: "#/components/schemas/Id" }
+                    to: { $ref: "#/components/schemas/Id" }
+                    layer: { type: string, description: A layer in link_layers, or "links". Not "tree". }
+                    text: { type: [string, "null"] }
+                    style: { $ref: "#/components/schemas/StyleRef" }
+                    tooltip: { type: [string, "null"] }
+                  additionalProperties: true
+      responses:
+        "200": { $ref: "#/components/responses/EdgeSaved" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      summary: Remove an edge
+      operationId: removeEdge
+      parameters: [{ $ref: "#/components/parameters/Version" }]
+      responses:
+        "200":
+          description: Removed
+          content: { application/json: { schema: { $ref: "#/components/schemas/Versioned" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+components:
+  parameters:
+    ViewId: { name: view_id, in: path, required: true, schema: { type: string } }
+    Version: { name: version, in: query, required: true, schema: { type: integer } }
+
+  responses:
+    NodeSaved:
+      description: Saved; the node replaces the client's copy.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version, node]
+            properties:
+              version: { type: integer }
+              node: { $ref: "#/components/schemas/Node" }
+    EdgeSaved:
+      description: Saved; the edge replaces the client's copy.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version, edge]
+            properties:
+              version: { type: integer }
+              edge: { $ref: "#/components/schemas/Edge" }
+    NotFound: { description: Unknown view, node or edge. }
+    Conflict:
+      description: Stale version, or an id already in use. The body is the current view.
+      content: { application/json: { schema: { $ref: "#/components/schemas/GraphData" } } }
+    Invalid: { description: Invalid values, as parse() would reject them (unknown names, a parent cycle, bad coordinates, ...). }
+
+  schemas:
+    Id: { type: [string, number] }
+    Versioned:
+      type: object
+      required: [version]
+      properties: { version: { type: integer } }
+    Point:
+      type: object
+      required: [x, y]
+      properties: { x: { type: number }, y: { type: number } }
+    Labels:
+      type: object
+      description: Template strings outside the frame; null removes one.
+      properties:
+        top_left: { type: [string, "null"] }
+        top: { type: [string, "null"] }
+        top_right: { type: [string, "null"] }
+        left: { type: [string, "null"] }
+        right: { type: [string, "null"] }
+        bottom_left: { type: [string, "null"] }
+        bottom: { type: [string, "null"] }
+        bottom_right: { type: [string, "null"] }
+      additionalProperties: false
+    StyleRef:
+      description: A style name, inline style properties, or an array of both.
+      oneOf:
+        - { type: string }
+        - { type: object }
+        - { type: array, items: { oneOf: [{ type: string }, { type: object }] } }
+        - { type: "null" }
+    LayoutRef:
+      description: A preset, type or named layout, or a layout object (see CLAUDE.md, Layouts).
+      oneOf:
+        - { type: string }
+        - $ref: "#/components/schemas/Layout"
+        - { type: "null" }
+    Layout:
+      type: object
+      properties:
+        type: { type: string, enum: [hierarchy, network, manual] }
+        preset: { type: string }
+        extends: { type: string }
+        strict: { type: boolean }
+        direction: { type: string, enum: [down, up, right, left] }
+        children: { type: string, enum: [row, column, grid] }
+        leaves: { type: string, enum: [row, column, grid] }
+        below_level: { type: object, additionalProperties: { type: object } }
+        columns: { type: integer, minimum: 1 }
+        indent: { type: number }
+        align: { type: string, enum: [center, start] }
+        level_gap: { type: number }
+        sibling_gap: { type: number }
+        subtree_gap: { type: number }
+        routing: { type: string, enum: [straight, orthogonal, curved] }
+        link_distance: { type: number }
+        repulsion: { type: number }
+        iterations: { type: integer, minimum: 0 }
+        seed: { type: integer }
+        freeze: { type: string, enum: [on_drag, never] }
+        links: { type: array, items: { type: string }, description: Link layers that pull in a network layout. }
+    Node:
+      type: object
+      required: [id]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        text: { type: string }
+        parent: { $ref: "#/components/schemas/Id" }
+        style: { $ref: "#/components/schemas/StyleRef" }
+        template: { type: string }
+        labels: { $ref: "#/components/schemas/Labels" }
+        layout: { $ref: "#/components/schemas/LayoutRef" }
+        collapsed: { type: boolean }
+        offset: { $ref: "#/components/schemas/Point" }
+        position: { $ref: "#/components/schemas/Point" }
+        draggable: { type: boolean }
+        parent_edge:
+          type: object
+          properties:
+            style: { $ref: "#/components/schemas/StyleRef" }
+            text: { type: string }
+        tooltip: { type: string }
+      additionalProperties: true
+    NodePatch:
+      type: object
+      description: Only the fields that change; null clears an optional field or removes a custom attribute. `id` can't change. `parent` (null for top-level) may come with `index`; a cycle is 422.
+      properties:
+        text: { type: [string, "null"] }
+        parent: { oneOf: [{ $ref: "#/components/schemas/Id" }, { type: "null" }] }
+        index: { type: integer, minimum: 0 }
+        style: { $ref: "#/components/schemas/StyleRef" }
+        template: { type: [string, "null"] }
+        labels: { oneOf: [{ $ref: "#/components/schemas/Labels" }, { type: "null" }] }
+        layout: { $ref: "#/components/schemas/LayoutRef" }
+        collapsed: { type: boolean }
+        offset: { oneOf: [{ $ref: "#/components/schemas/Point" }, { type: "null" }] }
+        position: { oneOf: [{ $ref: "#/components/schemas/Point" }, { type: "null" }] }
+        draggable: { type: boolean }
+        parent_edge: { type: [object, "null"] }
+        tooltip: { type: [string, "null"] }
+      additionalProperties: true
+    Edge:
+      type: object
+      required: [id, from, to]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        from: { $ref: "#/components/schemas/Id" }
+        to: { $ref: "#/components/schemas/Id" }
+        layer: { type: string, default: links }
+        text: { type: string }
+        style: { $ref: "#/components/schemas/StyleRef" }
+        tooltip: { type: string }
+      additionalProperties: true
+    LinkLayer:
+      type: object
+      properties:
+        text: { type: string }
+        style: { $ref: "#/components/schemas/StyleRef" }
+        visible: { type: boolean, default: true }
+        layouts: { type: array, items: { type: string, enum: [hierarchy, network, manual] } }
+    ViewSettings:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        layout: { $ref: "#/components/schemas/LayoutRef" }
+        template: { type: string }
+        labels: { $ref: "#/components/schemas/Labels" }
+        node_style: { $ref: "#/components/schemas/StyleRef" }
+        edge_style: { $ref: "#/components/schemas/StyleRef" }
+        labels_in_layout: { type: boolean }
+        collapsible: { type: boolean }
+        reparent: { type: boolean }
+        selection: { type: boolean }
+        fit: { type: boolean }
+        height: { type: number }
+        zoom:
+          type: object
+          properties: { min: { type: number }, max: { type: number } }
+    GraphData:
+      type: object
+      required: [view, nodes]
+      properties:
+        version: { type: integer }
+        view: { $ref: "#/components/schemas/ViewSettings" }
+        styles:
+          type: object
+          properties:
+            nodes: { type: object, additionalProperties: { type: object } }
+            edges: { type: object, additionalProperties: { type: object } }
+        templates: { type: object, additionalProperties: { type: string } }
+        layouts: { type: object, additionalProperties: { $ref: "#/components/schemas/Layout" } }
+        link_layers: { type: object, additionalProperties: { $ref: "#/components/schemas/LinkLayer" } }
+        nodes: { type: array, items: { $ref: "#/components/schemas/Node" } }
+        edges: { type: array, items: { $ref: "#/components/schemas/Edge" } }

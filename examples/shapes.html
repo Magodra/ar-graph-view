@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - shapes and edge styles</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+    <style>
+        /* Styling from CSS: shape and colors as custom properties on a class. */
+        .grv-node.css-styled {
+            --grv-shape: octagon;
+            --grv-node-fill: #fbefff;
+            --grv-node-stroke: #8250df;
+            --grv-node-stroke-width: 3px;
+            --grv-node-color: #6639ba;
+        }
+        .grv-edge.css-edge {
+            --grv-edge-stroke: #bf3989;
+            --grv-edge-stroke-width: 3px;
+        }
+        /* A custom theme on this view only. */
+        #graph_here {
+            --grv-selected: #fb8500;
+            --grv-label-color: #57606a;
+        }
+    </style>
+</head>
+<body>
+    <h1>Shapes and edge styles</h1>
+    <p>Every node shape, in a <code>manual</code> layout with stored positions. The label below each node names its shape. The body text stays inside each shape's content box, and straight edges end on the outlines. The second row shows every arrow and dash; the purple octagon and the thick pink edge are styled from CSS classes only.</p>
+    <div id="graph_here" style="height: 520px;"></div>
+    <h2>Data</h2>
+    <pre id="data"></pre>
+    <script>
+        graph.init("graph_here", { controls: true });
+
+        const shapes = ["rect", "rounded", "pill", "circle", "ellipse", "diamond", "hexagon", "octagon", "none"];
+        const arrows = ["arrow", "open", "diamond", "open_diamond", "circle", "bar"];
+        const dashes = ["solid", "dashed", "dotted", "8 3 2 3", "solid", "dashed"];
+
+        const nodes = shapes.map((shape, i) => ({
+            id: shape, text: shape === "none" ? "No frame, body only" : "Body text",
+            style: { shape, width: shape === "circle" ? 90 : 120, height: 80, padding: 4, fill: "#f6f8fa" },
+            position: { x: 80 + i * 150, y: 80 },
+            labels: { bottom: shape }
+        }));
+        // Pairs of small nodes joined by an edge with each arrow and dash.
+        const edges = [];
+        arrows.forEach((arrow, i) => {
+            nodes.push({ id: `a${i}`, text: "from", style: { shape: "circle", width: 56, padding: 2 }, position: { x: 80 + i * 200, y: 260 } });
+            nodes.push({ id: `b${i}`, text: "to", style: { shape: "circle", width: 56, padding: 2 }, position: { x: 80 + i * 200, y: 400 } });
+            edges.push({ id: `e${i}`, from: `a${i}`, to: `b${i}`, text: `${arrow}, ${dashes[i]}`,
+                         style: { target_arrow: arrow, dash: dashes[i], stroke_width: 2 } });
+        });
+        nodes.push({ id: "css", text: "Styled by CSS", style: { class: "css-styled", width: 140, height: 70 },
+                     position: { x: 1450, y: 80 }, labels: { bottom: "class css-styled" } });
+        edges.push({ id: "css-edge", from: "octagon", to: "css", style: { class: "css-edge", routing: "curved" } });
+
+        const data = {
+            view: { name: "", layout: "manual", collapsible: false },
+            nodes,
+            edges
+        };
+        graph.parse(data);
+        document.getElementById("data").textContent = JSON.stringify(data, null, 2);
+    </script>
+</body>
+</html>

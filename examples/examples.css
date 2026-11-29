@@ -1,0 +1,49 @@
+/* Page styling for the examples only; not part of the library. */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  max-width: 1200px;
+  margin: 24px auto;
+  padding: 0 16px;
+  line-height: 1.5;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin-top: 24px;
+}
+
+.note {
+  padding: 8px 12px;
+  border-left: 3px solid #d4a72c;
+  background: color-mix(in srgb, #d4a72c 10%, transparent);
+}
+
+.grv {
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}
+
+.controls {
+  display: flex;
+  margin: 1em 0;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+}
+
+pre {
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  font-size: 12px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+}

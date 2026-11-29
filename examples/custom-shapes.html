@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - your own shapes</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+    <style>
+        /* A registered shape is usable from CSS like a built-in one, options included. */
+        .grv-node.award {
+            --grv-shape: star;
+            --grv-shape-points: 6;
+            --grv-node-fill: #fff8c5;
+            --grv-node-stroke: #9a6700;
+        }
+    </style>
+</head>
+<body>
+    <h1>Your own shapes</h1>
+    <p>Three shapes registered by the page with <code>GraphView.registerShape</code>, for every view on the page (before <code>init</code> and <code>parse</code>, since an unknown shape in the data is an error):</p>
+    <ul>
+        <li><b>star</b>: a <code>polygon</code>, with options for the number of points and the inner radius. The edges end on the star's outline, computed from the polygon; the text sits in the star's center, its <code>contentBox</code>. <code>aspect: 1</code> keeps it regular when it grows to fit its text.</li>
+        <li><b>tag</b>: a polygon with a pointed right end and the content box left of the point.</li>
+        <li><b>cloud</b>: an SVG <code>path</code>, so it gives its own <code>boundary</code> (here an ellipse close to the outline).</li>
+    </ul>
+    <p>Change the star's points and inner radius below; the stars re-render. The last star is styled from CSS only (class <code>award</code>, six points).</p>
+    <p class="controls">
+        <label>Points <input type="range" id="points" min="3" max="12" value="5"></label>
+        <label>Inner radius <input type="range" id="inner" min="0.2" max="0.9" step="0.05" value="0.5"></label>
+    </p>
+    <div id="graph_here" style="height: 520px;"></div>
+    <script>
+        // A regular star with `points` tips; `inner` is the inner radius as a fraction of the outer one.
+        const starCorners = (w, h, { points, inner }) => {
+            const R = Math.min(w, h) / 2, r = R * inner, cx = w / 2, cy = h / 2;
+            const corners = [];
+            for (let i = 0; i < points * 2; i++) {
+                const angle = -Math.PI / 2 + (i * Math.PI) / points;   // first tip straight up, clockwise
+                const radius = i % 2 === 0 ? R : r;
+                corners.push([cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)]);
+            }
+            return corners;
+        };
+
+        graph.GraphView.registerShape("star", {
+            polygon: starCorners,
+            // A square inside the circle that fits the star's inner polygon (radius r·cos(π/points)).
+            contentBox(w, h, { points, inner }) {
+                const r = (Math.min(w, h) / 2) * inner * Math.cos(Math.PI / points);
+                const side = r * Math.SQRT2;
+                return { x: (w - side) / 2, y: (h - side) / 2, width: side, height: side };
+            },
+            aspect: 1,
+            options: { points: 5, inner: 0.5 }
+        });
+
+        graph.GraphView.registerShape("tag", {
+            polygon: (w, h, { point }) => [[0, 0], [w - point, 0], [w, h / 2], [w - point, h], [0, h]],
+            contentBox: (w, h, { point }) => ({ x: 0, y: 0, width: w - point, height: h }),
+            options: { point: 18 }
+        });
+
+        // A path needs its own boundary; an ellipse a little inside the frame is close enough here.
+        graph.GraphView.registerShape("cloud", {
+            path: (w, h) =>
+                `M ${w * 0.25} ${h * 0.85} ` +
+                `C ${w * 0.02} ${h * 0.85} ${w * 0.02} ${h * 0.45} ${w * 0.2} ${h * 0.45} ` +
+                `C ${w * 0.18} ${h * 0.1} ${w * 0.5} ${h * 0.05} ${w * 0.55} ${h * 0.3} ` +
+                `C ${w * 0.7} ${h * 0.1} ${w * 0.95} ${h * 0.25} ${w * 0.85} ${h * 0.5} ` +
+                `C ${w * 1.02} ${h * 0.6} ${w * 0.95} ${h * 0.88} ${w * 0.75} ${h * 0.85} Z`,
+            contentBox: (w, h) => ({ x: w * 0.2, y: h * 0.35, width: w * 0.6, height: h * 0.45 }),
+            boundary(w, h, dx, dy) {
+                const a = w * 0.45, b = h * 0.4, t = 1 / Math.sqrt((dx * dx) / (a * a) + (dy * dy) / (b * b));
+                return { x: dx * t, y: dy * t };
+            }
+        });
+
+        graph.init("graph_here", { controls: true });
+        const data = {
+            view: { name: "", layout: { preset: "tree", level_gap: 64 } },
+            styles: {
+                nodes: {
+                    star:  { shape: "star", width: 150, padding: 2, fill: "#fff8c5", stroke: "#9a6700", stroke_width: 2 },
+                    tag:   { shape: "tag", fill: "#ddf4ff", stroke: "#0969da" },
+                    cloud: { shape: "cloud", width: 160, height: 100, fill: "#f6f8fa", stroke: "#57606a" }
+                },
+                edges: { tree: { routing: "straight", target_arrow: "arrow" } }
+            },
+            nodes: [
+                { id: "cloud", text: "Cloud", style: "cloud" },
+                { id: "s1", parent: "cloud", text: "Star", style: "star", labels: { bottom: "5 points" } },
+                { id: "s2", parent: "cloud", text: "Wide star", style: ["star", { points: 8, inner: 0.7 }], labels: { bottom: "8 points, inner 0.7" } },
+                { id: "s3", parent: "cloud", text: "Award", style: { class: "award", width: 140, padding: 2 }, labels: { bottom: "from CSS" } },
+                { id: "t1", parent: "s1", text: "v1.0 release", style: "tag" },
+                { id: "t2", parent: "s2", text: "Beta", style: "tag" }
+            ],
+            edges: [
+                { id: "e1", from: "t1", to: "s2", text: "straight edges end on the outline", style: { routing: "straight" } }
+            ]
+        };
+        graph.parse(data);
+
+        // Changing the named style's options re-renders every star that uses it.
+        const update = () => {
+            const next = graph.serialize();
+            next.styles.nodes.star.points = Number(document.getElementById("points").value);
+            next.styles.nodes.star.inner = Number(document.getElementById("inner").value);
+            graph.parse(next);
+        };
+        document.getElementById("points").addEventListener("input", update);
+        document.getElementById("inner").addEventListener("input", update);
+    </script>
+</body>
+</html>
