@@ -144,17 +144,19 @@ Places a block as a tree (or forest, for the root block), in `layout/hierarchy.t
 | Option | Default | Meaning |
 |--------|---------|---------|
 | `direction` | `down` | Where children go: `down`, `up`, `right`, `left`. Everything below is described for `down` and rotates with it. |
-| `children` | `row` | How a node's children are arranged: `row` (side by side on the next level), `column` (stacked in one column below the parent, shifted by `indent`, joined to it by a spine), `grid` (in `columns` columns under the parent). |
+| `children` | `row` | How a node's children are arranged: `row` (side by side on the next level), `column` (stacked in one column below the parent, shifted by `indent`, joined to it by a spine), `grid` (in `columns` columns under the parent), `both` (hanging from a spine down from the parent's frame center, alternating left and right, a row per pair), `left` / `right` (hanging on one side of that spine). Hanging subtree boxes sit `indent` from the spine. |
 | `leaves` | same as `children` | The arrangement for a node whose children are all leaves. `org` uses `column`. |
 | `below_level` | none | `{ <depth>: { ...options } }`: options for nodes at that depth (0 = block root) and deeper. |
 | `columns` | `2` | Columns for `grid`. |
-| `indent` | `24` | Shift of a `column` arrangement from the parent's start edge. |
+| `indent` | `24` | Shift of a `column` arrangement from the parent's start edge; gap between the spine and hanging (`both`, `left`, `right`) children. |
 | `align` | `center` | Parent over its children: `center` or `start`. |
 | `level_gap` | `48` | Space between levels. |
 | `sibling_gap` | `16` | Space between siblings. |
 | `subtree_gap` | `32` | Space between neighboring subtrees. |
 | `routing` | `orthogonal` | Default routing of tree edges in this block (see [Edges](#edges)). |
 | `strict` | see Strict | |
+
+A node's `arrange` (an arrangement name) overrides `children` / `leaves` for that node's own children only, in any hierarchy block; it doesn't start a block. Changed with `setLayout(arrangement | null, node_id, { children: true })`, not `updateNode`.
 
 Boxes used for spacing are each node's frame plus its outside labels (`view.labels_in_layout`, default `true`), so labels don't overlap neighbors. A collapsed node is a leaf. A nested sub-block is one box. User `offset`s are added after the layout: a node's final place is its layout place plus its own offset plus the offsets of its ancestors inside the block. The layout itself never sees offsets, so it stays stable.
 
@@ -286,7 +288,7 @@ A node's `style` is a name, an object, or an array of both, merged left to right
 
 Routing, in `edges.ts`:
 
-- **Tree edges with `orthogonal`** use the hierarchy's own geometry: for `row` and `grid` children a bus (down from the parent's bottom center to mid-gap, across, down to each child's top center); for `column` children a spine along the indent. These follow the direction.
+- **Tree edges with `orthogonal`** use the hierarchy's own geometry: for `row` and `grid` children a bus (down from the parent's bottom center to mid-gap, across, down to each child's top center); for `column` children a spine along the indent; for hanging children (`both`, `left`, `right`) a spine down from the parent's bottom center, then across to the child's near side. These follow the direction.
 - **`straight`** and **`curved`** (a cubic Bézier) run between frame centers and end at the shapes' boundaries, so an octagon's edge stops at the octagon.
 - **`orthogonal` for other edges**: an elbow path between the facing sides of the two frames. **TBD:** obstacle avoidance; not in the first version.
 - Several edges between the same two nodes are spread apart (curved edges bow out alternately).
@@ -423,9 +425,9 @@ Input to `parse()`, output of `serialize()`. See [examples/basic.html](examples/
 }
 ```
 
-Node fields the view knows: `id`, `text`, `parent`, `style`, `template`, `labels`, `layout`, `collapsed`, `offset`, `position`, `draggable`, `parent_edge`, `tooltip`. Any other attribute is the host's own (`Node.custom`): kept, returned by `serialize()`, readable from templates (`{{cost}}`), changeable with `updateNode()`. The same for edges (known: `id`, `from`, `to`, `layer`, `text`, `style`, `tooltip`). `serialize()` writes defaults only when they were given.
+Node fields the view knows: `id`, `text`, `parent`, `style`, `template`, `labels`, `layout`, `arrange`, `collapsed`, `offset`, `position`, `draggable`, `parent_edge`, `tooltip`. Any other attribute is the host's own (`Node.custom`): kept, returned by `serialize()`, readable from templates (`{{cost}}`), changeable with `updateNode()`. The same for edges (known: `id`, `from`, `to`, `layer`, `text`, `style`, `tooltip`). `serialize()` writes defaults only when they were given.
 
-`parse()` throws on invalid data: duplicate node or edge ids; a `parent` or edge end that isn't a node; a parent cycle; an edge from a node to itself; an unknown style, template, layout, preset or layer name (or a layer named `tree` on an edge); an unknown layout type in a layer's `layouts`; an unknown (unregistered) shape, or a shape option of the wrong type; arrow, routing, direction, children arrangement or layout type; a layout option of the wrong type; an `offset` or `position` without numeric `x` and `y`; an invalid CSS color; a non-boolean `collapsed` or `draggable`; an unknown label position; a template string with unbalanced `{{#...}}` sections.
+`parse()` throws on invalid data: duplicate node or edge ids; a `parent` or edge end that isn't a node; a parent cycle; an edge from a node to itself; an unknown style, template, layout, preset or layer name (or a layer named `tree` on an edge); an unknown layout type in a layer's `layouts`; an unknown (unregistered) shape, or a shape option of the wrong type; arrow, routing, direction, children arrangement (in a layout or a node's `arrange`) or layout type; a layout option of the wrong type; an `offset` or `position` without numeric `x` and `y`; an invalid CSS color; a non-boolean `collapsed` or `draggable`; an unknown label position; a template string with unbalanced `{{#...}}` sections.
 
 ## JavaScript API
 
@@ -441,11 +443,11 @@ The default instance is `graph`; `new graph.GraphView(container, options)` (or `
 | `graph.parse(data)`, `graph.load(view_id)`, `graph.serialize()` | Load data and render; load with `GET /views/{id}`; return the current data. |
 | `graph.render()`, `graph.resize()`, `graph.destroy()` | Redraw (after changing templates); lay out for the container's size; remove the view. |
 | `graph.templates` | `node_body`, `node_label`, `bodies` (named body functions), `node_menu`, `edge_menu`, `view_menu` (menu items), and class templates `node_class(node, info)`, `edge_class(edge)`, `label_class(node, position)`; `tooltip_text(item, kind)` (the browser's own tooltip; a `tooltip_class` for the view's own tooltip, as in the timeline, is **TBD**). Shared with the default instance by `init()`. React: the `templates` prop. |
-| `graph.setLayout(layout, node_id?)` | Sets the root layout, or a node's (`null` removes a node's own layout). Fires `layout_changed`. |
+| `graph.setLayout(layout, node_id?, { children? })` | Sets the root layout, or a node's (`null` removes a node's own layout). With `{ children: true }`: only the arrangement of the node's own children (`layout` an arrangement name or `null`), stored as its `arrange`, no block. Fires `layout_changed` (`{ node_id, layout, children? }`). |
 | `graph.resetLayout(node_id?)` | Clears offsets and positions in the subtree (all without an id). Fires `layout_reset` `{ node_id, nodes }`. |
 | `graph.freezeLayout(node_id?)` | Stores the current position of every member of the block rooted at `node_id` (the root block without one), for network and manual blocks. Fires `layout_frozen`. |
 | `graph.addNode(data, { parent?, index? })` | Adds a node (data format); `index` among its siblings (default last). Fires `node_added`. |
-| `graph.updateNode(id, patch)` | Changes `text`, `style`, `template`, `labels`, `tooltip`, `parent_edge`, `draggable` or custom attributes; `null` clears. `id` can't change; `parent`, `layout`, `offset`, `position` and `collapsed` have their own calls. Fires `node_updated` `{ node_id, node, old_node }`. |
+| `graph.updateNode(id, patch)` | Changes `text`, `style`, `template`, `labels`, `tooltip`, `parent_edge`, `draggable` or custom attributes; `null` clears. `id` can't change; `parent`, `layout`, `arrange`, `offset`, `position` and `collapsed` have their own calls. Fires `node_updated` `{ node_id, node, old_node }`. |
 | `graph.moveNode(id, { offset } \| { position })`, `moveNodes([{ id, offset \| position }])` | Moves as a drop does. Fires `node_moved` / `nodes_moved`. |
 | `graph.reparentNode(id, parent \| null, index?)` | Changes the parent (or makes it top-level); rejects a cycle (`invalid`). Clears its offset. Fires `node_reparented` `{ node_id, parent, old_parent, index }`. |
 | `graph.moveNodeInOrder(id, index)` | Reorders among its siblings. Fires `node_reordered`. |
@@ -454,6 +456,7 @@ The default instance is `graph`; `new graph.GraphView(container, options)` (or `
 | `graph.collapse(id)`, `expand(id)`, `toggle(id)`, `expandAll()`, `collapseToDepth(depth)` | Collapse state. `collapseToDepth(d)` shows depths 0 to `d` (0 = top level): it collapses the nodes at depth `d` that have children and expands those above. Fire `node_collapsed` / `node_expanded` (bulk calls: one `nodes_collapsed` event). |
 | `graph.setNodeDraggable(id, draggable)` | Pin or unpin. Fires `node_draggable_changed`. |
 | `graph.fit(padding?)`, `zoomTo(zoom, point?)`, `centerOn(node_id)`, `getViewport()`, `setViewport({ x, y, zoom })` | Viewport. `x`/`y` are the graph point at the container's top-left. Fire `viewport_changed`. Not saved. |
+| `graph.getNode(id)`, `getNodeShape(id)` | A copy of a node's data (`null` for an unknown id); the shape the node is drawn with and its options in effect (data, defaults and CSS merged), `{ name, options }`, `null` for an unknown or hidden node. |
 | `graph.getNodeBox(id)` | `{ x, y, width, height }` of the frame in graph coordinates, plus `client` (the same in client coordinates), measured; `null` for an unknown or hidden node. |
 | `graph.targetAt(x, y)`, `highlightTarget(target \| null)` | Hit test and highlight for drops from outside. |
 | `graph.select(node_id, add?)`, `selectEdge(edge_id, add?)`, `unselect...`, `clearSelection()`, `getSelectedNodes()`, `getSelectedEdges()` | Selection, as in the timeline. |
@@ -473,7 +476,7 @@ Optional, as in the timeline: `graph.init("graph_here", { api_url })`. Paths are
 | `GET /views/{view_id}` | | the whole view, with `version` | `load` |
 | `PATCH /views/{view_id}` | only what changes: `name`, `layout`, `labels`, `template`, `node_style`, `edge_style`, `link_layers` (only `visible` per layer in the first version) | `{ version, view }` | `setLayout` (root), `setLayerVisible`, host edits |
 | `POST /views/{view_id}/nodes` | `{ node, index? }` | `{ version, node }` | `addNode` |
-| `PATCH /views/{view_id}/nodes/{node_id}` | only what changes, including `parent` + `index`, `layout`, `collapsed`, `offset`, `position`, `draggable` | `{ version, node }` | `updateNode`, `moveNode`, `reparentNode`, `moveNodeInOrder`, `setLayout` (node), `collapse`, `setNodeDraggable` |
+| `PATCH /views/{view_id}/nodes/{node_id}` | only what changes, including `parent` + `index`, `layout`, `arrange`, `collapsed`, `offset`, `position`, `draggable` | `{ version, node }` | `updateNode`, `moveNode`, `reparentNode`, `moveNodeInOrder`, `setLayout` (node), `collapse`, `setNodeDraggable` |
 | `PATCH /views/{view_id}/nodes` | `{ nodes: [{ id, ...patch }] }` | `{ version, nodes }` | `moveNodes`, `resetLayout`, `freezeLayout`, `collapseToDepth`, multi-node drags |
 | `DELETE /views/{view_id}/nodes/{node_id}?children=remove\|lift` | | `{ version, removed, edges, nodes }` (`nodes`: lifted children) | `removeNode` |
 | `POST /views/{view_id}/edges` | `{ edge }` | `{ version, edge }` | `addEdge` |

@@ -32,6 +32,10 @@ describe("routing", () => {
     expect(bus.points).toEqual([{ x: 0, y: 20 }, { x: 0, y: 50 }, { x: -80, y: 50 }, { x: -80, y: 80 }]);
     const spine = treeRoute(frame(0, 0), frame(24, 80), { arrangement: "column", direction: "down", indent: 24 });
     expect(spine.points).toEqual([{ x: -38, y: 20 }, { x: -38, y: 80 }, { x: -26, y: 80 }]);
+    const hangRight = treeRoute(frame(0, 0), frame(124, 80), { arrangement: "right", direction: "down", indent: 24 });
+    expect(hangRight.points).toEqual([{ x: 0, y: 20 }, { x: 0, y: 80 }, { x: 74, y: 80 }]);
+    const hangLeft = treeRoute(frame(0, 0), frame(-124, 80), { arrangement: "both", direction: "down", indent: 24 });
+    expect(hangLeft.points).toEqual([{ x: 0, y: 20 }, { x: 0, y: 80 }, { x: -74, y: 80 }]);
     const right = treeRoute(frame(0, 0), frame(200, 0), { arrangement: "row", direction: "right", indent: 24 });
     expect(right.points[0]).toEqual({ x: 50, y: 0 });
     expect(right.points[3]).toEqual({ x: 150, y: 0 });

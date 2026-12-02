@@ -60,10 +60,10 @@ A preset can be adjusted: `{ preset: "org", level_gap: 64 }`.
 graph.setLayout({
     type: "hierarchy",
     direction: "right",     // down (default), up, right, left
-    children: "row",        // row (default), column, grid
+    children: "row",        // row (default), column, grid, both, left, right
     leaves: "column",       // arrangement for nodes whose children are all leaves
     columns: 2,             // for grid
-    indent: 24,             // for column
+    indent: 24,             // for column; for both, left, right: the gap to the line
     align: "center",        // center (default) or start: the parent over its children
     level_gap: 48, sibling_gap: 16, subtree_gap: 32,
     routing: "orthogonal",  // tree edges: orthogonal (default), straight, curved
@@ -72,6 +72,29 @@ graph.setLayout({
 ```
 
 Outside labels take space in the layout, so they don't overlap neighbors (`view.labels_in_layout: false` turns that off).
+
+The arrangements, described for `direction: "down"` (they turn with the direction):
+
+| `children` | Children |
+|------------|----------|
+| `row` | Side by side on the next level, joined by a bus. |
+| `column` | Stacked under the parent, shifted right by `indent`, joined by a line along the left. |
+| `grid` | In `columns` columns under the parent. |
+| `both` | Hanging from a line down from the parent's center, alternating left and right (a row per pair). |
+| `left`, `right` | Hanging from that line, all on its left or all on its right ("left hanging", "right hanging"). |
+
+For hanging children, each child's whole subtree sits `indent` away from the line.
+
+#### One node's children
+
+`setLayout` with `{ children: true }` overrides the layout for one node's own children only (its grandchildren follow the layout again), in a hierarchy block. It takes an arrangement name, or `null` for the layout's, and is stored as the node's `arrange`:
+
+```js
+graph.setLayout("both", "cso", { children: true });   // the sales team on both sides of a line
+graph.setLayout(null, "cso", { children: true });     // back to the chart's layout
+```
+
+Unlike a node's own layout (`setLayout("list", "it")`), this doesn't start a block, so the children still move one by one. It fires `layout_changed` with `children: true`. See [examples/org-chart.html](../examples/org-chart.html), which has buttons for it.
 
 ### Network
 
@@ -169,6 +192,8 @@ graph.parse({ ..., nodes: [ { id: 1, text: "Award", style: { shape: "star", poin
 | `options` | Extra style properties and their defaults; in CSS `--grv-shape-<name>`. |
 
 `GraphView.registerShape` (`graph.GraphView.registerShape` from a script tag) registers for every view; `view.registerShape` for one view, and `graph.registerShape` for the default instance (for every view when called before `init`). Built-in names can't be replaced. See [examples/custom-shapes.html](../examples/custom-shapes.html).
+
+`getNodeShape(id)` tells which shape a node is drawn with and the options in effect, whether they come from the data, the shape's defaults or CSS: `{ name: "star", options: { points: 6, inner: 0.5 } }` (`null` for an unknown or hidden node). The example uses it to show the selected star's options in its inputs, and changes only that star with `updateNode(id, { style })`.
 
 ### Styles
 
@@ -387,6 +412,13 @@ await graph.addNode({ id: "1.3", text: "Launch" }, { parent: "1" });
 await graph.updateNode("1.3", { text: "Go live", owner: "Sam" });
 await graph.addEdge({ id: "d2", from: "1.2", to: "1.3" });
 await graph.removeNode("1.1", { children: "lift" });     // keep its children, under its parent
+```
+
+`getNode(id)` returns a copy of a node's data (`null` for an unknown id), for building a patch from its current values without `serialize()`:
+
+```js
+const node = graph.getNode("1.3");
+await graph.updateNode("1.3", { labels: { ...node.labels, bottom: "late" } });
 ```
 
 ## Saving to a REST backend

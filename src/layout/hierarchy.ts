@@ -3,7 +3,8 @@
  *
  * Each subtree is laid out on its own into a bounding box, and a parent's
  * children are arranged in a row, a column (shifted by `indent`, joined by a
- * spine) or a grid. Works in logical axes (see `axis`), so all four
+ * spine), a grid, or hanging from a line down from the parent (`both`, `left`,
+ * `right`). Works in logical axes (see `axis`), so all four
  * directions share the code. Subtrees don't interleave (no contour
  * compaction): simpler and very stable when nodes are added.
  */
@@ -48,7 +49,7 @@ export function layoutHierarchy(items: Map<Id, Item>, roots: Id[], layout: Layou
     if (!kids.length) return { W, H, nodes: [{ id, c: 0, m: 0 }], rootC: 0 };
     const o = levelOptions(layout, depth);
     const allLeaves = kids.every((k) => !items.get(k)!.children.some((g) => items.has(g)));
-    const arrangement = allLeaves ? o.leaves : o.children;
+    const arrangement = it.arrange ?? (allLeaves ? o.leaves : o.children);
     info.set(id, { arrangement, direction: layout.direction, indent: o.indent });
     const subs = kids.map((k) => sub(k, depth + 1));
     const nodes: Sub["nodes"] = [];
@@ -66,6 +67,30 @@ export function layoutHierarchy(items: Map<Id, Item>, roots: Id[], layout: Layou
       }
       nodes.unshift({ id, c: 0, m: 0 });
       return { W: width, H: m - o.siblingGap, nodes, rootC: 0 };
+    }
+
+    if (arrangement === "both" || arrangement === "left" || arrangement === "right") {
+      // Hanging: a line down from the parent's frame center (the spine), the children's
+      // subtrees beside it, `indent` away: all on one side, or alternating left and right
+      // in rows of two for `both`.
+      const left = (i: number) => (arrangement === "both" ? i % 2 === 0 : arrangement === "left");
+      let leftW = 0;
+      let rightW = 0;
+      subs.forEach((s, i) => {
+        if (left(i)) leftW = Math.max(leftW, s.W);
+        else rightW = Math.max(rightW, s.W);
+      });
+      const spine = Math.max(ac, leftW ? leftW + o.indent : 0);
+      const rootC = spine - ac;
+      const perRow = arrangement === "both" ? 2 : 1;
+      let m = H + o.levelGap / 2;
+      for (let i = 0; i < subs.length; i += perRow) {
+        const row = subs.slice(i, i + perRow);
+        row.forEach((s, k) => add(s, left(i + k) ? spine - o.indent - s.W : spine + o.indent, m));
+        m += Math.max(...row.map((s) => s.H)) + o.siblingGap;
+      }
+      nodes.unshift({ id, c: rootC, m: 0 });
+      return { W: Math.max(rootC + W, rightW ? spine + o.indent + rightW : 0), H: m - o.siblingGap, nodes, rootC };
     }
 
     if (arrangement === "grid") {

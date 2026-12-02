@@ -55,6 +55,7 @@ describe("parse", () => {
     ["unknown layout option", { view: { layout: { type: "hierarchy", spin: 1 } }, nodes: [] }, /unknown layout option "spin"/],
     ["unknown direction", { view: { layout: { direction: "sideways" } }, nodes: [] }, /direction/],
     ["bad offset", { nodes: [{ id: 1, offset: { x: 1 } }] }, /offset/],
+    ["unknown arrange", { nodes: [{ id: 1, arrange: "zigzag" }] }, /arrange must be one of/],
     ["bad collapsed", { nodes: [{ id: 1, collapsed: "yes" }] }, /collapsed/],
     ["unknown label position", { nodes: [{ id: 1, labels: { middle: "x" } }] }, /label position "middle"/],
     ["unbalanced template", { templates: { t: "{{#a}}" }, nodes: [] }, /isn't closed/],

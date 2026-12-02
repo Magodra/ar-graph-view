@@ -38,7 +38,7 @@ export function boundaryPoint(f: Frame, toward: Point): Point {
   return { x: f.x + b.x, y: f.y + b.y };
 }
 
-/** A tree edge from a parent to a child in a hierarchy: a bus for rows and grids, a spine for columns. */
+/** A tree edge from a parent to a child in a hierarchy: a bus for rows and grids, a spine for columns and hanging children. */
 export function treeRoute(parent: Frame, child: Frame, info: TreeInfo): Route {
   const ax = axis(info.direction);
   const p = ax.rectToL(rectOf(parent));
@@ -49,6 +49,12 @@ export function treeRoute(parent: Frame, child: Frame, info: TreeInfo): Route {
     const start = { c: sc, m: p.m + p.H };
     const end = { c: c.c, m: c.m + c.H / 2 };
     return { kind: "poly", points: [pt(start.c, start.m), pt(start.c, end.m), pt(end.c, end.m)] };
+  }
+  if (info.arrangement === "both" || info.arrangement === "left" || info.arrangement === "right") {
+    // Down the spine from the parent's center, then across to the child's near side.
+    const sc = p.c + p.W / 2;
+    const end = { c: c.c + c.W / 2 < sc ? c.c + c.W : c.c, m: c.m + c.H / 2 };
+    return { kind: "poly", points: [pt(sc, p.m + p.H), pt(sc, end.m), pt(end.c, end.m)] };
   }
   const start = { c: p.c + p.W / 2, m: p.m + p.H };
   const end = { c: c.c + c.W / 2, m: c.m };

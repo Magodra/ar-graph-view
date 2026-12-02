@@ -301,8 +301,8 @@ components:
         extends: { type: string }
         strict: { type: boolean }
         direction: { type: string, enum: [down, up, right, left] }
-        children: { type: string, enum: [row, column, grid] }
-        leaves: { type: string, enum: [row, column, grid] }
+        children: { type: string, enum: [row, column, grid, both, left, right] }
+        leaves: { type: string, enum: [row, column, grid, both, left, right] }
         below_level: { type: object, additionalProperties: { type: object } }
         columns: { type: integer, minimum: 1 }
         indent: { type: number }
@@ -328,6 +328,7 @@ components:
         template: { type: string }
         labels: { $ref: "#/components/schemas/Labels" }
         layout: { $ref: "#/components/schemas/LayoutRef" }
+        arrange: { type: string, enum: [row, column, grid, both, left, right], description: "Arrangement of this node's own children, overriding its block's hierarchy layout." }
         collapsed: { type: boolean }
         offset: { $ref: "#/components/schemas/Point" }
         position: { $ref: "#/components/schemas/Point" }
@@ -350,6 +351,7 @@ components:
         template: { type: [string, "null"] }
         labels: { oneOf: [{ $ref: "#/components/schemas/Labels" }, { type: "null" }] }
         layout: { $ref: "#/components/schemas/LayoutRef" }
+        arrange: { type: [string, "null"], enum: [row, column, grid, both, left, right, null] }
         collapsed: { type: boolean }
         offset: { oneOf: [{ $ref: "#/components/schemas/Point" }, { type: "null" }] }
         position: { oneOf: [{ $ref: "#/components/schemas/Point" }, { type: "null" }] }

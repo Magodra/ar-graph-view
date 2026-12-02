@@ -25,9 +25,10 @@ import {
   type LinkLayer,
 } from "./model";
 import { Renderer, domMeasurer, type GraphTemplates, type Measurer, type RenderContext } from "./render";
-import { ShapeRegistry, globalShapes, type ShapeDefinition } from "./shapes";
+import { ShapeRegistry, globalShapes, type ShapeDefinition, type ShapeOptions } from "./shapes";
 import { toSVG } from "./svg";
-import type { DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point, Rect } from "./types";
+import type { Arrangement, DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point, Rect } from "./types";
+import { ARRANGEMENTS } from "./layout/options";
 import { Viewport, type ViewportState } from "./viewport";
 
 export interface GraphOptions {
@@ -72,7 +73,8 @@ export interface GraphEvents {
   edge_updated: { edge_id: Id; edge: EdgeData; old_edge: EdgeData };
   edge_removed: { edge_id: Id; edge: EdgeData };
   layer_changed: { layer: string; visible: boolean };
-  layout_changed: { node_id: Id | null; layout: LayoutRef | null };
+  /** `children`: the node's children arrangement (`arrange`) changed, not its own layout. */
+  layout_changed: { node_id: Id | null; layout: LayoutRef | null; children?: boolean };
   layout_reset: { node_id: Id | null; nodes: Id[] };
   layout_frozen: { node_id: Id | null; nodes: Id[] };
   viewport_changed: ViewportState;
@@ -106,6 +108,12 @@ export interface LayerInfo extends LinkLayer {
 
 export interface NodeBox extends Rect {
   client: Rect;
+}
+
+/** A node's shape as drawn: its name and the shape options in effect. */
+export interface NodeShape {
+  name: string;
+  options: ShapeOptions;
 }
 
 type Request = (api: RestClient, viewId: Id, version: number | undefined) => Promise<{ version?: number; node?: NodeData; nodes?: NodeData[]; edge?: EdgeData }>;
@@ -500,7 +508,7 @@ export class GraphView {
   }
 
   updateNode(id: Id, patch: NodePatchData): Promise<boolean> {
-    for (const key of ["parent", "layout", "offset", "position", "collapsed", "index"]) {
+    for (const key of ["parent", "layout", "arrange", "offset", "position", "collapsed", "index"]) {
       if (key in (patch ?? {})) return Promise.reject(new GraphError("invalid", `Change "${key}" with its own call (reparentNode, setLayout, moveNode, collapse)`));
     }
     return this.patchOne("update_node", id, patch, (old, node) => this.emit("node_updated", { node_id: id, node, old_node: old }));
@@ -644,7 +652,19 @@ export class GraphView {
   }
 
   /** Sets the root layout, or a node's own layout (`null` removes it). */
-  setLayout(layout: LayoutRef | null, nodeId?: Id): Promise<boolean> {
+  /**
+   * Sets the root layout, or a node's own layout (a block over its descendants; `null` removes it).
+   * With `{ children: true }`, sets only how the node's own children are arranged instead
+   * (`layout` an arrangement such as "both", or `null` for the layout's), stored as its `arrange`.
+   */
+  setLayout(layout: LayoutRef | null, nodeId?: Id, options: { children?: boolean } = {}): Promise<boolean> {
+    if (options.children) {
+      if (nodeId === undefined) return Promise.reject(new GraphError("invalid", "setLayout with { children: true } needs a node id"));
+      if (layout !== null && !ARRANGEMENTS.includes(layout as Arrangement)) {
+        return Promise.reject(new GraphError("invalid", `A children layout must be one of ${ARRANGEMENTS.join(", ")} or null`));
+      }
+      return this.patchOne("set_layout", nodeId, { arrange: layout }, () => this.emit("layout_changed", { node_id: nodeId, layout, children: true }));
+    }
     if (nodeId === undefined) {
       if (layout === null) return Promise.reject(new GraphError("invalid", "The root layout can't be removed"));
       return this.commit(
@@ -1085,6 +1105,26 @@ export class GraphView {
     const tl = this.viewport.toClient(box);
     const z = this.viewport.state.zoom;
     return { ...box, client: { x: tl.x, y: tl.y, width: box.width * z, height: box.height * z } };
+  }
+
+  /** A copy of the node's data (data format), or null for an unknown id. */
+  getNode(id: Id): NodeData | null {
+    const node = this.model?.byId.get(id);
+    return node ? structuredClone(node) : null;
+  }
+
+  /**
+   * The shape the node is drawn with, from its style or from CSS (`--grv-shape`), and the
+   * shape's options as used (defaults, style and `--grv-shape-*` merged). Null for an
+   * unknown or hidden node.
+   */
+  getNodeShape(id: Id): NodeShape | null {
+    const shape = this.renderer.nodes.get(id)?.shape;
+    if (!shape) return null;
+    const keys = new Set([...Object.keys(shape.definition.options ?? {}), "radius", "corner"]);
+    const options: ShapeOptions = {};
+    for (const [key, value] of Object.entries(shape.options)) if (keys.has(key) && value !== undefined) options[key] = value;
+    return { name: shape.name, options };
   }
 
   /** Graph coordinates of a client point. */

@@ -1,4 +1,4 @@
-import type { Direction, Id, Point, Rect } from "../types";
+import type { Arrangement, Direction, Id, Point, Rect } from "../types";
 
 /**
  * What a layout algorithm places: a box (a node's frame plus its outside
@@ -12,6 +12,8 @@ export interface Item {
   ay: number;
   /** Children in this block, in order (hierarchy only). */
   children: Id[];
+  /** The arrangement of this item's children, overriding the layout's (hierarchy only). */
+  arrange?: Arrangement;
   /** A stored position (frame center, block coordinates) that fixes the item (network, manual). */
   fixed?: Point;
 }

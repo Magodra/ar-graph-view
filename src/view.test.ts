@@ -82,6 +82,49 @@ describe("rendering", () => {
     expect(() => new GraphView(document.createElement("div")).parse({ nodes: [{ id: "a", style: { shape: "tri" } }] })).toThrow(/unknown shape/);
   });
 
+  it("reports a node's data and its shape as drawn", async () => {
+    const view = makeView();
+    view.registerShape("star", { polygon: (w, h) => [[w / 2, 0], [w, h], [0, h]], options: { points: 5, inner: 0.5 } });
+    view.parse({
+      styles: { nodes: { star: { shape: "star", width: 40 } } },
+      nodes: [
+        { id: "a", style: ["star", { points: 8 }], cost: 3 },
+        { id: "b", style: { shape: "rounded", radius: 4 } },
+        { id: "c", parent: "a" },
+      ],
+    });
+    expect(view.getNode("a")).toEqual({ id: "a", style: ["star", { points: 8 }], cost: 3 });
+    expect(view.getNode("x")).toBeNull();
+    view.getNode("a")!.cost = 9;
+    expect(view.getNode("a")!.cost).toBe(3);
+    expect(view.getNodeShape("a")).toEqual({ name: "star", options: { points: 8, inner: 0.5 } });
+    expect(view.getNodeShape("b")).toEqual({ name: "rounded", options: { radius: 4 } });
+    expect(view.getNodeShape("c")).toEqual({ name: "rect", options: {} });
+    await view.updateNode("a", { style: ["star", { points: 6, inner: 0.7 }] });
+    expect(view.getNodeShape("a")!.options).toEqual({ points: 6, inner: 0.7 });
+    await view.collapse("a");
+    expect(view.getNodeShape("c")).toBeNull();
+  });
+
+  it("setLayout with { children: true } arranges a node's own children", async () => {
+    const view = makeView();
+    view.parse(data());
+    const changed = vi.fn();
+    view.on("layout_changed", changed);
+    expect(await view.setLayout("both", 1, { children: true })).toBe(true);
+    expect(view.getNode(1)!.arrange).toBe("both");
+    expect(view.getNode(1)!.layout).toBeUndefined();
+    expect(changed).toHaveBeenCalledWith({ node_id: 1, layout: "both", children: true });
+    expect(view.getNodeBox(2)!.y).toBe(view.getNodeBox(3)!.y);
+    expect(view.getNodeBox(2)!.x).toBeLessThan(view.getNodeBox(1)!.x);
+    expect(await view.setLayout("both", 1, { children: true })).toBe(false);
+    await expect(view.setLayout("tree", 1, { children: true })).rejects.toThrow(/must be one of/);
+    await expect(view.setLayout("row", undefined, { children: true })).rejects.toThrow(/needs a node id/);
+    await expect(view.updateNode(1, { arrange: "row" })).rejects.toThrow(/own call/);
+    await view.setLayout(null, 1, { children: true });
+    expect("arrange" in view.getNode(1)!).toBe(false);
+  });
+
   it("hides layers by layout type", () => {
     const view = makeView();
     const d = data();

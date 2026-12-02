@@ -44,6 +44,7 @@ export {
   type GraphOptions,
   type LayerInfo,
   type NodeBox,
+  type NodeShape,
   type NodeMove,
   type SaveAction,
 } from "./view";
@@ -82,7 +83,7 @@ export const destroy = () => {
 };
 export const setControls = (controls: boolean | ControlsOptions) => instance().setControls(controls);
 export const getShapes = () => instance().getShapes();
-export const setLayout = (layout: LayoutRef | null, nodeId?: Id) => instance().setLayout(layout, nodeId);
+export const setLayout = (layout: LayoutRef | null, nodeId?: Id, options?: { children?: boolean }) => instance().setLayout(layout, nodeId, options);
 export const resetLayout = (nodeId?: Id) => instance().resetLayout(nodeId);
 export const freezeLayout = (nodeId?: Id) => instance().freezeLayout(nodeId);
 export const addNode = (data: NodeData, options?: { parent?: Id | null; index?: number }) => instance().addNode(data, options);
@@ -115,6 +116,8 @@ export const centerOn = (nodeId: Id) => instance().centerOn(nodeId);
 export const getViewport = () => instance().getViewport();
 export const setViewport = (state: Partial<ViewportState>) => instance().setViewport(state);
 export const getNodeBox = (id: Id) => instance().getNodeBox(id);
+export const getNode = (id: Id) => instance().getNode(id);
+export const getNodeShape = (id: Id) => instance().getNodeShape(id);
 export const targetAt = (x: number, y: number) => instance().targetAt(x, y);
 export const highlightTarget = (target: DropTarget | null) => instance().highlightTarget(target);
 export const select = (id: Id, add?: boolean) => instance().select(id, add);

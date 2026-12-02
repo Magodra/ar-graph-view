@@ -8,7 +8,7 @@
  * rollback is restoring the previous data.
  */
 import type { EdgeData, GraphData, Id, LayoutType, NodeData, NodePatchData, EdgePatchData, Point, StyleProps } from "./types";
-import { LAYOUT_TYPES, LayoutError, resolveLayout, type Layout } from "./layout/options";
+import { ARRANGEMENTS, LAYOUT_TYPES, LayoutError, resolveLayout, type Layout } from "./layout/options";
 import { StyleError, mergeStyles, styleParts, validateLabels, validateStyle } from "./styles";
 import { compileTemplate } from "./template";
 import type { ShapeRegistry } from "./shapes";
@@ -28,7 +28,7 @@ export class GraphError extends Error {
 
 const invalid = (message: string) => new GraphError("invalid", message);
 
-export const KNOWN_NODE_FIELDS = new Set(["id", "text", "parent", "style", "template", "labels", "layout", "collapsed", "offset", "position", "draggable", "parent_edge", "tooltip"]);
+export const KNOWN_NODE_FIELDS = new Set(["id", "text", "parent", "style", "template", "labels", "layout", "arrange", "collapsed", "offset", "position", "draggable", "parent_edge", "tooltip"]);
 export const KNOWN_EDGE_FIELDS = new Set(["id", "from", "to", "layer", "text", "style", "tooltip"]);
 const VIEW_FIELDS = new Set(["id", "name", "layout", "template", "labels", "node_style", "edge_style", "labels_in_layout", "collapsible", "reparent", "selection", "fit", "height", "zoom"]);
 
@@ -170,6 +170,7 @@ export class GraphModel {
       for (const key of ["offset", "position"] as const) {
         if (node[key] !== undefined && !isPoint(node[key])) throw invalid(`${where}: ${key} must be { x, y } with numbers`);
       }
+      if (node.arrange !== undefined && !ARRANGEMENTS.includes(node.arrange)) throw invalid(`${where}: arrange must be one of ${ARRANGEMENTS.join(", ")}`);
       if (node.labels !== undefined) wrap(() => validateLabels(node.labels, `${where}: labels`));
       checkTemplateName(node.template, where);
       checkStyleRef(node.style, "node", where);

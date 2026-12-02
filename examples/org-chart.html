@@ -20,6 +20,7 @@
         .grv-label--bottom-right { font-weight: 600; }
         .grv-label.score-high { color: #1a7f37; }
         .grv-label.score-low { color: #cf222e; }
+        #arrange button[aria-pressed="true"] { background: #ddf4ff; border-color: #0969da; font-weight: 600; }
     </style>
 </head>
 <body>
@@ -30,6 +31,15 @@
         <button id="collapse">Collapse to directors</button>
         <button id="expand">Expand all</button>
         <span id="status"></span>
+    </p>
+    <p>Select a person, then choose how their direct reports are placed. <b>Default</b> uses the chart's layout; the others call <code>setLayout(arrangement, id, { children: true })</code>, which applies to the node's own children only (stored as its <code>arrange</code>): <b>Standard</b> side by side, <b>Both</b> on both sides of a line down from the person, <b>Left hanging</b> and <b>Right hanging</b> on one side of it.</p>
+    <p class="controls" id="arrange">
+        <span>Direct reports:</span>
+        <button data-arrange="" disabled>Default</button>
+        <button data-arrange="row" disabled>Standard</button>
+        <button data-arrange="both" disabled>Both</button>
+        <button data-arrange="left" disabled>Left hanging</button>
+        <button data-arrange="right" disabled>Right hanging</button>
     </p>
     <div id="graph_here" style="height: 640px;"></div>
     <script>
@@ -100,6 +110,28 @@
         });
         document.getElementById("collapse").addEventListener("click", () => void graph.collapseToDepth(2));
         document.getElementById("expand").addEventListener("click", () => void graph.expandAll());
+        // The arrangement buttons act on the one selected node; the pressed one shows its current arrange.
+        const arrangeButtons = [...document.querySelectorAll("#arrange button")];
+        let selected = null;
+        const showArrange = () => {
+            const node = selected === null ? null : graph.getNode(selected);
+            for (const button of arrangeButtons) {
+                button.disabled = !node;
+                button.setAttribute("aria-pressed", String(!!node && (node.arrange ?? "") === button.dataset.arrange));
+            }
+        };
+        graph.attachEvent("onNodeSelected", (ids) => {
+            selected = ids.length === 1 ? ids[0] : null;
+            showArrange();
+        });
+        for (const button of arrangeButtons) {
+            button.addEventListener("click", () => {
+                if (selected === null) return;
+                void graph.setLayout(button.dataset.arrange || null, selected, { children: true });
+                showArrange();
+            });
+        }
+
         graph.on("node_reparented", ({ node_id, parent, old_parent }) => {
             document.getElementById("status").textContent = `${node_id} now reports to ${parent} (was ${old_parent}).`;
         });

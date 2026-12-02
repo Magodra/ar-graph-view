@@ -67,6 +67,45 @@ describe("hierarchy", () => {
     expect(overlaps(centers)).toEqual([]);
   });
 
+  it("right / left hanging: children beside a line down from the parent, `indent` away", () => {
+    const right = run(tree({ children: "right" })).centers;
+    const r = at(right, "r");
+    expect(at(right, "b").x - 50).toBe(r.x + 24);
+    expect(at(right, "a").y).toBe(r.y + 20 + 24 + 20);
+    expect(at(right, "b").y).toBeGreaterThan(at(right, "a2").y);
+    expect(overlaps(right)).toEqual([]);
+    const left = run(tree({ children: "left" })).centers;
+    expect(at(left, "b").x + 50).toBe(at(left, "r").x - 24);
+    expect(at(left, "a").x).toBeLessThan(at(left, "r").x);
+    expect(overlaps(left)).toEqual([]);
+  });
+
+  it("both: children alternate left and right, a row per pair", () => {
+    const d = tree();
+    d.nodes.push({ id: "c", parent: "r" });
+    const { centers } = run({ ...d, view: { layout: { children: "both" } } });
+    const r = at(centers, "r");
+    expect(at(centers, "a").x).toBeLessThan(r.x);
+    expect(at(centers, "b").x - 50).toBe(r.x + 24);
+    expect(at(centers, "a").y).toBe(at(centers, "b").y);
+    expect(at(centers, "c").x).toBeLessThan(r.x);
+    expect(at(centers, "c").y).toBeGreaterThan(at(centers, "a2").y);
+    expect(overlaps(centers)).toEqual([]);
+  });
+
+  it("a node's arrange overrides the layout for its own children only", () => {
+    const d = tree("tree");
+    d.nodes[0].arrange = "right";
+    const { centers, treeInfo } = run(d);
+    // Subtree boxes hang `indent` right of the line: a's row of children, and the leaf b.
+    expect(at(centers, "a1").x - 50).toBe(at(centers, "r").x + 24);
+    expect(at(centers, "b").x - 50).toBe(at(centers, "r").x + 24);
+    expect(at(centers, "a1").y).toBe(at(centers, "a2").y);
+    expect(treeInfo.get("r")?.arrangement).toBe("right");
+    expect(treeInfo.get("a")?.arrangement).toBe("row");
+    expect(overlaps(centers)).toEqual([]);
+  });
+
   it("org: leaves in a column, managers in a row", () => {
     const { centers } = run(tree("org"));
     expect(at(centers, "a1").x).toBe(at(centers, "a2").x);

@@ -42,7 +42,7 @@ export const PRESETS: Record<string, LayoutData> = {
 
 export const LAYOUT_TYPES: readonly LayoutType[] = ["hierarchy", "network", "manual"];
 const DIRECTIONS: readonly Direction[] = ["down", "up", "right", "left"];
-const ARRANGEMENTS: readonly Arrangement[] = ["row", "column", "grid"];
+export const ARRANGEMENTS: readonly Arrangement[] = ["row", "column", "grid", "both", "left", "right"];
 const ROUTINGS: readonly Routing[] = ["straight", "orthogonal", "curved"];
 
 export class LayoutError extends Error {}

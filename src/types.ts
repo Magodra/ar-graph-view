@@ -31,7 +31,8 @@ export type StyleRef = string | StyleProps | (string | StyleProps)[];
 
 export type LayoutType = "hierarchy" | "network" | "manual";
 export type Direction = "down" | "up" | "right" | "left";
-export type Arrangement = "row" | "column" | "grid";
+/** How a parent's children are placed. `both`, `left`, `right`: hanging from a line down from the parent (described for direction `down`). */
+export type Arrangement = "row" | "column" | "grid" | "both" | "left" | "right";
 export type Routing = "straight" | "orthogonal" | "curved";
 export type ArrowKind = "none" | "arrow" | "open" | "diamond" | "open_diamond" | "circle" | "bar";
 
@@ -75,6 +76,8 @@ export interface NodeData {
   template?: string;
   labels?: Labels;
   layout?: LayoutRef;
+  /** Arrangement of this node's own children, overriding its block's layout (hierarchy blocks only). */
+  arrange?: Arrangement;
   collapsed?: boolean;
   offset?: Point;
   position?: Point;
