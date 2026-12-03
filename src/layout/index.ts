@@ -109,6 +109,7 @@ export function layoutGraph(model: GraphModel, sizes: Map<Id, NodeSize>, labelsI
       item.children = model.children(id).map((c) => c.id).filter((c) => tree.owner.get(c) === block);
       const arrange = model.byId.get(id)?.arrange;
       if (arrange) item.arrange = arrange;
+      if (model.byId.get(id)?.assistant) item.assistant = true;
     }
     const strict = block.layout.strict;
     const type = block.layout.type;

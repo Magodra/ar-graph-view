@@ -96,6 +96,10 @@ graph.setLayout(null, "cso", { children: true });     // back to the chart's lay
 
 Unlike a node's own layout (`setLayout("list", "it")`), this doesn't start a block, so the children still move one by one. It fires `layout_changed` with `children: true`. See [examples/org-chart.html](../examples/org-chart.html), which has buttons for it.
 
+#### Assistants
+
+`assistant: true` on a node places it as an assistant of its parent, as in an organization chart: beside a line down from the parent, `indent` away, in a band between the parent and its other children. Several assistants alternate left and right; when the other children are a column (the `org` preset's leaves), the assistants go right of the line so they don't cross the column's line. Change it with `graph.updateNode(id, { assistant: true })` (`null` to clear). It applies in hierarchy blocks; elsewhere the node is placed like any other. See [examples/org-chart.html](../examples/org-chart.html).
+
 ### Network
 
 ```js
@@ -357,13 +361,35 @@ graph.on("node_moved", ({ node_id, offset, position }) => save(node_id, { offset
 graph.attachEvent("onNodeClick", function (id, e) { console.log(this.serialize().nodes.find((n) => n.id === id)); });
 ```
 
-Change events: `node_added`, `node_updated`, `node_moved`, `nodes_moved`, `node_reparented`, `node_reordered`, `node_removed`, `node_collapsed`, `node_expanded`, `nodes_collapsed`, `node_draggable_changed`, `edge_added`, `edge_updated`, `edge_removed`, `layer_changed`, `layout_changed`, `layout_reset`, `layout_frozen`, `viewport_changed`, `dragging_started`, `dragging_ended`, `save_failed`.
+Change events: `node_added`, `node_updated`, `node_moved`, `nodes_moved`, `node_reparented`, `node_reordered`, `node_removed`, `node_collapsed`, `node_expanded`, `nodes_collapsed`, `node_draggable_changed`, `edge_added`, `edge_updated`, `edge_removed`, `layer_changed`, `view_updated`, `layout_changed`, `layout_reset`, `layout_frozen`, `viewport_changed`, `dragging_started`, `dragging_ended`, `save_failed`.
 
-User events: `onNodeClick`, `onNodeDblClick`, `onEdgeClick`, `onBackgroundClick`, `onNodeSelected`, `onEdgeSelected`.
+User events: `onNodeClick`, `onNodeDblClick`, `onEdgeClick`, `onTreeEdgeClick`, `onBackgroundClick`, `onNodeSelected`, `onEdgeSelected`, `onTreeEdgeSelected`.
 
 ### Selection
 
 Click a node or edge to select it, Ctrl+Click (Cmd+Click) to add or remove one, click the background to clear. `getSelectedNodes()`, `select(id, add?)`, `clearSelection()`. `view.selection: false` turns it off.
+
+The links from nodes to their parents (tree edges) can be selected too. They have no id of their own, so they are named by the child node's id: `getSelectedTreeEdges()`, `selectTreeEdge(child_id, add?)`, events `onTreeEdgeClick` and `onTreeEdgeSelected`. A tree edge's style is stored on the child, so changing it is a node update:
+
+```js
+for (const id of graph.getSelectedTreeEdges()) graph.updateNode(id, { parent_edge: { style: "bold" } });
+for (const id of graph.getSelectedEdges()) graph.updateEdge(id, { style: "bold" });
+```
+
+`getEdgeStyle(edge_id)` and `getTreeEdgeStyle(child_id)` tell how an edge is drawn, defaults included: the resolved style with `routing` (`straight`, `orthogonal`, `curved`) and `dash` (`solid`, `dotted`, `dashed`, or a dash array) always set.
+
+See [examples/org-chart.html](../examples/org-chart.html): its **Connection** menu sets `routing` (Straight, Elbow for `orthogonal`, Curved) and its **Line style** menu sets `dash` (Solid, Dotted, Dashed, as CSS `border-style` names them) for the selected connections, each in the connection's inline style, so the other setting and its named style stay.
+
+### Moving edge ends
+
+With `view.edge_handles: true` (or `graph.updateView({ edge_handles: true })`), a selected edge shows a small circle at each end. Drag one around its node to choose where the edge attaches there; double-click it to let that end face the other node again; Escape cancels a drag. The place is stored as the edge's `source_anchor` / `target_anchor` (for a link to a parent: in the node's `parent_edge`), a point in the node's frame from -1 to 1 on each axis:
+
+```js
+graph.updateEdge("r1", { source_anchor: { x: 1, y: 0 } });   // leave from the middle of the right side
+graph.updateNode("s1", { parent_edge: { target_anchor: { x: 0, y: -1 } } });   // reach s1 at the top
+```
+
+Elbow edges with anchored ends leave and enter square to the sides and go around the nodes when they have to; curved edges leave square to the sides too.
 
 ## Built-in menu
 
@@ -392,6 +418,15 @@ graph.init("graph_here", {
 
 Without `new_node`, nodes get ids `n1`, `n2`, ... and the text "New node".
 
+Attributes every new node should have go in the data, as `view.node_defaults`; `new_node`'s result (or the id and text above) goes over them. Change them with `updateView`, read them with `getView()`:
+
+```js
+view: { node_defaults: { title: "New position", score: 50 } }
+graph.updateView({ node_defaults: { ...graph.getView().node_defaults, team: "ops" } });
+```
+
+Function templates should not fail on a new node that lacks a field: `escapeHtml(undefined)` gives an empty string.
+
 ### Changing the items
 
 ```js
@@ -402,6 +437,10 @@ graph.templates.node_menu = (node, items) => [
 ```
 
 `edge_menu(edge, items)` and `view_menu(items)` work the same. Translate the texts with `init(..., { texts: { add_child: "Legg til under", ... } })`. Pick parts with `controls: { menu: true, zoom: true, layers: false }`. Open the menus and editors from your own buttons with `openMenu({ node_id })`, `startRename(id)` and `startLink(id, layer)`.
+
+## View settings from code
+
+`graph.updateView(patch)` changes view settings without loading the data again, for example `updateView({ reparent: false })` or `updateView({ edge_handles: true })`. It fires `view_updated` and is saved with `PATCH /views/{id}`. The root layout and the link layers have their own calls (`setLayout`, `setLayerVisible`).
 
 ## Editing from code
 
@@ -414,7 +453,7 @@ await graph.addEdge({ id: "d2", from: "1.2", to: "1.3" });
 await graph.removeNode("1.1", { children: "lift" });     // keep its children, under its parent
 ```
 
-`getNode(id)` returns a copy of a node's data (`null` for an unknown id), for building a patch from its current values without `serialize()`:
+`getNode(id)` and `getEdge(id)` return a copy of a node's or edge's data (`null` for an unknown id), for building a patch from its current values without `serialize()`:
 
 ```js
 const node = graph.getNode("1.3");

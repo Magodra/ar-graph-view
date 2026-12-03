@@ -39,7 +39,7 @@ Run `npm run lint` and `npm test` before calling a change done.
 - **Layout stability:** a layout must give the same positions for the same data, always. No randomness except from `layout.seed`; iterate nodes and edges in data (block members: tree) order. User moves are stored in the data (`offset`, `position`), never only in the DOM.
 - **Viewport:** the graph lives in graph coordinates (px at zoom 1, y down). The viewport (pan and zoom) is one transform on `.grv-viewport`; it isn't part of the data.
 - **Drag and drop:** native pointer events (`src/drag.ts`), as in the timeline: a 4 px threshold (`DRAG_THRESHOLD`) between click and drag, Escape cancels, `isDragging()`.
-- **Selection:** nodes or edges can be selected, one kind at a time, with the timeline's click rules (click selects only that item, click on a selected item clears, Ctrl/Cmd+Click adds or removes). Clicking the background clears.
+- **Selection:** nodes or edges can be selected, one kind at a time, with the timeline's click rules (click selects only that item, click on a selected item clears, Ctrl/Cmd+Click adds or removes). Clicking the background clears. Edges are extra edges (by edge id) and tree edges (by the child node's id, since they have no id of their own); both count as edges, and Ctrl/Cmd+Click can mix them. Selected edges are drawn last, so a shared bus or spine doesn't hide them.
 - **Dev dependencies:** as the timeline: Vite, Vitest, jsdom, TypeScript, oxlint with oxlint-tsgolint, React with react-dom and types, Puppeteer (only for the example images).
 - **Linting:** oxlint with the timeline's `.oxlintrc.json` (correctness rules plus the promise rules, since edit methods return promises).
 - **Tests:** Vitest with `jsdom`, next to the source as `*.test.ts`. jsdom has no layout, so measuring is behind an interface (`Measurer`) that tests replace with fixed sizes; layout tests need no DOM at all.
@@ -94,7 +94,7 @@ Run `npm run lint` and `npm test` before calling a change done.
 - Ids (nodes, edges) are strings or numbers, compared as given (`1` and `"1"` are different ids).
 - Coordinates are graph coordinates: px at zoom 1, x right, y down. `position` is a node's frame center.
 - The edit rules (what a move, reparent or removal does) live in the model only. The UI and the REST client go through it, and backends written in JavaScript can import the same functions. Change the rules there, and keep CLAUDE.md, `docs/api/openapi.yaml` and the tests in step.
-- Template output is inserted as HTML. `{{placeholder}}` templates escape their values; function templates must escape untrusted text themselves (`escapeHtml`).
+- Template output is inserted as HTML. `{{placeholder}}` templates escape their values; function templates must escape untrusted text themselves (`escapeHtml`, which takes any value and gives "" for `null` and `undefined`, so a template doesn't fail on a node that lacks a field).
 - Keep runtime dependencies at zero; ask before adding one.
 
 ## Glossary and domain model
@@ -157,6 +157,8 @@ Places a block as a tree (or forest, for the root block), in `layout/hierarchy.t
 | `strict` | see Strict | |
 
 A node's `arrange` (an arrangement name) overrides `children` / `leaves` for that node's own children only, in any hierarchy block; it doesn't start a block. Changed with `setLayout(arrangement | null, node_id, { children: true })`, not `updateNode`.
+
+A node with `assistant: true` is an **assistant** of its parent (hierarchy blocks only): it hangs beside a spine down from the parent's frame center, `indent` from it, in a band between the parent and its other children, which start `level_gap` below the band. Several alternate left and right in rows of two; when the other children are a `column`, all go right (the column's spine runs on the left). The other children's arrangement is chosen from them alone (`leaves` when they are all leaves). Tree edges to assistants are hanging edges, and the bus to the other children runs `level_gap / 2` above them. Changed with `updateNode`.
 
 Boxes used for spacing are each node's frame plus its outside labels (`view.labels_in_layout`, default `true`), so labels don't overlap neighbors. A collapsed node is a leaf. A nested sub-block is one box. User `offset`s are added after the layout: a node's final place is its layout place plus its own offset plus the offsets of its ancestors inside the block. The layout itself never sees offsets, so it stays stable.
 
@@ -280,6 +282,7 @@ A node's `style` is a name, an object, or an array of both, merged left to right
 | `id`, `from`, `to` | Required on extra edges. Both ends must be known nodes; `from` = `to` is invalid. |
 | `layer` | The link layer, default `links`. Must be `links` or a name in `link_layers`; `tree` is reserved. |
 | `text` | Label at the middle of the path (template string; placeholders read the edge). |
+| `source_anchor`, `target_anchor` | `{ x, y }`, each -1 to 1 (not both 0): where the end sits on the node's outline, as a point in its frame (center 0, frame edges ±1); the edge ends where the line from the center through it leaves the outline. Default: the end faces the other end. On tree edges they are in the child's `parent_edge` (source: the parent). Not used on an edge redrawn to a collapsed ancestor. |
 | `style` | Name, object or array, as for nodes, merged over `styles.edges.default`, `view.edge_style` and the layer's `style`. Tree edges use the `tree` layer's style (default `styles.edges.tree`), then the node's `parent_edge` (`{ style, text }`). |
 | `stroke`, `stroke_width`, `dash` | As for nodes. |
 | `routing` | `straight`, `orthogonal`, `curved`. Default: the block's `routing` for tree edges, `straight` for extra edges. |
@@ -288,7 +291,7 @@ A node's `style` is a name, an object, or an array of both, merged left to right
 
 Routing, in `edges.ts`:
 
-- **Tree edges with `orthogonal`** use the hierarchy's own geometry: for `row` and `grid` children a bus (down from the parent's bottom center to mid-gap, across, down to each child's top center); for `column` children a spine along the indent; for hanging children (`both`, `left`, `right`) a spine down from the parent's bottom center, then across to the child's near side. These follow the direction.
+- **Tree edges with `orthogonal`** use the hierarchy's own geometry: for `row` and `grid` children a bus (down from the parent's bottom center to mid-gap, across, down to each child's top center). A row's bus stays where the layout put it (`TreeInfo.bus`, relative to the parent's frame center) when single children are moved by `offset`: a child moved away gets a longer drop, one moved closer pulls its own bus up to `level_gap / 4` above it, but never closer than `level_gap / 4` past the parent's box, labels included (`busMin`); for `column` children a spine along the indent; for hanging children (`both`, `left`, `right`) a spine down from the parent's bottom center, then across to the child's near side. These follow the direction.
 - **`straight`** and **`curved`** (a cubic Bézier) run between frame centers and end at the shapes' boundaries, so an octagon's edge stops at the octagon.
 - **`orthogonal` for other edges**: an elbow path between the facing sides of the two frames. **TBD:** obstacle avoidance; not in the first version.
 - Several edges between the same two nodes are spread apart (curved edges bow out alternately).
@@ -313,6 +316,12 @@ link_layers: {
 | `layouts` | all | Layout types (`hierarchy`, `network`, `manual`) whose blocks show the layer. An edge is drawn when its layer is visible and shown in the layout of the block that holds both ends, or, for an edge between blocks, of their nearest common block. |
 
 Hidden layers don't pull in a network unless the layout's `links` names them. The hierarchy layout always uses the parent links, whether `tree` is shown or not (**TBD:** a hierarchy built from another layer's links instead of `parent`). `layers.ts` holds these rules; the block tree gives each edge its deciding block.
+
+### Moving edge ends
+
+With `view.edge_handles: true` (default `false`), each selected edge (extra or tree) shows a small circle (`.grv-edge-handle`, in `svg.grv-handles` above the nodes) at both ends. Dragging one moves that end around its node: the pointer's direction from the node's center becomes the end's anchor (`anchorToward` in `edges.ts`, snapped to the middle of a side within 8 %). While dragging only `drawEdges` runs, with the anchor as a preview (`Renderer.preview`); on release it's saved (`updateEdge`, or `updateNode` with the child's `parent_edge` for a tree edge); Escape cancels; a double-click on a handle removes the anchor. `dragging_started` / `dragging_ended` have `kind: "edge_end"`.
+
+An edge with an anchored end is routed by `anchoredRoute`, not the tree bus: `straight` between the end points; `curved` leaving and arriving square to the sides; `orthogonal` (elbow) by `elbow()`: square to both sides, at least 20 px out before turning, at most five segments, going around when the sides face the same way or away from each other. A free end faces the other end (for elbow edges the middle of the facing side).
 
 ### Drawing
 
@@ -353,7 +362,7 @@ With `controls: true` (or `controls: { menu: [...items], zoom: true, layers: tru
 - **Edge menu:** right-click on an edge: `edit_text` (inline editor on the edge label), `move_to_layer` (sub-menu), `delete`.
 - **View menu** (`.grv-menu`, top left, and right-click on the background): `add_node` (top-level, at the click point in network and manual blocks), `layout` (sub-menu of the presets for the root layout), `layers` (a checkbox per layer → `setLayerVisible`), `reset_layout`, `fit`.
 - **Keyboard**, with one node selected and focus in the view: Tab adds a child, Enter a sibling after, F2 renames, Delete removes (asking as above), Escape closes the menu or cancels. Arrow keys move the selection along the hierarchy (parent, first child, previous and next sibling).
-- **New nodes:** `options.new_node(context)` gives the data for a node the menu creates, with `context` `{ kind: "child" | "sibling" | "top", parent, index, siblings, view }` (data format); the host fills ids, WBS codes, default fields. Without it the node is `{ id: <unique "n1", "n2", ...>, text: "New node" }`. Returning `null` cancels. It may return a promise (for example to ask the server for an id).
+- **New nodes:** `options.new_node(context)` gives the data for a node the menu creates, with `context` `{ kind: "child" | "sibling" | "top", parent, index, siblings, view }` (data format); the host fills ids, WBS codes, default fields. Without it the node is `{ id: <unique "n1", "n2", ...>, text: "New node" }`. Returning `null` cancels. It may return a promise (for example to ask the server for an id). The view's `node_defaults` (data, changed with `updateView`) come first: a new node is `{ ...node_defaults, ...(new_node's result or { id, text }) }`, so `new_node` and the menu's text win over them.
 - **Customizing:** `graph.templates.node_menu(node, items)` and `edge_menu(edge, items)` / `view_menu(items)` get the item list (`{ id, text, disabled?, items?, action? }`) and return it changed: remove, disable or reorder built-ins, or add the host's own items with an `action(node, view)`. Item texts come from `options.texts` (English defaults), for translation.
 - `draggable: false` doesn't stop menu edits; hosts that need read-only nodes remove the items in `node_menu`, or leave `controls` off.
 - The menu is plain DOM in `.grv-popup`, positioned in the container (flipped to stay inside), closed on outside click, scroll or zoom. Presses in it never drag or select (`drag.ts` ignores `.grv-control`).
@@ -383,6 +392,8 @@ Input to `parse()`, output of `serialize()`. See [examples/basic.html](examples/
     reparent: false,                   // default false
     selection: true,                   // default true
     fit: true,                         // default true: fit the graph after loading
+    edge_handles: false,               // default false: drag handles on the ends of selected edges
+    node_defaults: { owner: "" },      // attributes every node made with the built-in menu starts with (not id or parent)
     height: 480,                       // used when the container has no height
     zoom: { min: 0.1, max: 4 }
   },
@@ -425,9 +436,9 @@ Input to `parse()`, output of `serialize()`. See [examples/basic.html](examples/
 }
 ```
 
-Node fields the view knows: `id`, `text`, `parent`, `style`, `template`, `labels`, `layout`, `arrange`, `collapsed`, `offset`, `position`, `draggable`, `parent_edge`, `tooltip`. Any other attribute is the host's own (`Node.custom`): kept, returned by `serialize()`, readable from templates (`{{cost}}`), changeable with `updateNode()`. The same for edges (known: `id`, `from`, `to`, `layer`, `text`, `style`, `tooltip`). `serialize()` writes defaults only when they were given.
+Node fields the view knows: `id`, `text`, `parent`, `style`, `template`, `labels`, `layout`, `arrange`, `assistant`, `collapsed`, `offset`, `position`, `draggable`, `parent_edge`, `tooltip`. Any other attribute is the host's own (`Node.custom`): kept, returned by `serialize()`, readable from templates (`{{cost}}`), changeable with `updateNode()`. The same for edges (known: `id`, `from`, `to`, `layer`, `text`, `style`, `tooltip`). `serialize()` writes defaults only when they were given.
 
-`parse()` throws on invalid data: duplicate node or edge ids; a `parent` or edge end that isn't a node; a parent cycle; an edge from a node to itself; an unknown style, template, layout, preset or layer name (or a layer named `tree` on an edge); an unknown layout type in a layer's `layouts`; an unknown (unregistered) shape, or a shape option of the wrong type; arrow, routing, direction, children arrangement (in a layout or a node's `arrange`) or layout type; a layout option of the wrong type; an `offset` or `position` without numeric `x` and `y`; an invalid CSS color; a non-boolean `collapsed` or `draggable`; an unknown label position; a template string with unbalanced `{{#...}}` sections.
+`parse()` throws on invalid data: duplicate node or edge ids; a `parent` or edge end that isn't a node; a parent cycle; an edge from a node to itself; an unknown style, template, layout, preset or layer name (or a layer named `tree` on an edge); an unknown layout type in a layer's `layouts`; an unknown (unregistered) shape, or a shape option of the wrong type; arrow, routing, direction, children arrangement (in a layout or a node's `arrange`) or layout type; a layout option of the wrong type; an `offset` or `position` without numeric `x` and `y`; a `source_anchor` / `target_anchor` (on an edge or a `parent_edge`) that isn't `{ x, y }` from -1 to 1, not both 0; an invalid CSS color; a non-boolean `collapsed`, `draggable` or `assistant`; an unknown label position; a template string with unbalanced `{{#...}}` sections.
 
 ## JavaScript API
 
@@ -438,6 +449,7 @@ The default instance is `graph`; `new graph.GraphView(container, options)` (or `
 | `graph.init(container, { api_url?, fetch?, controls?, wheel?, new_node?, texts? })` | Creates the default instance in an element or element id. `controls`, `new_node` and `texts`: see [Built-in menu](#built-in-menu). |
 | `graph.setControls(controls)` | Turns the built-in menu on or off, or changes its items. React: the `controls` prop. |
 | `GraphView.registerShape(name, definition)`, `graph.registerShape(...)`, `unregisterShape(name)` | Adds a node shape for every view, or for one view. See [Registering shapes](#registering-shapes). `getShapes()` lists the names. |
+| `graph.updateView(patch)` | Changes view settings (`name`, `template`, `labels`, `node_style`, `edge_style`, `labels_in_layout`, `collapsible`, `reparent`, `selection`, `fit`, `edge_handles`, `node_defaults`, `height`, `zoom`; `null` clears); `layout` and `link_layers` have their own calls. Fires `view_updated` `{ view, old_view }`. |
 | `graph.setLayerVisible(layer, visible)`, `getLayers()` | Shows or hides a link layer (saved as `link_layers.<name>.visible`; fires `layer_changed` `{ layer, visible }`); lists the layers with their settings and edge counts. |
 | `graph.openMenu(target, point?)`, `closeMenu()`, `startRename(node_id)`, `startLink(node_id, layer?)` | Opens the built-in menus and editors from code (for the host's own buttons). `target`: `{ node_id }`, `{ edge_id }` or `"view"`. |
 | `graph.parse(data)`, `graph.load(view_id)`, `graph.serialize()` | Load data and render; load with `GET /views/{id}`; return the current data. |
@@ -447,7 +459,7 @@ The default instance is `graph`; `new graph.GraphView(container, options)` (or `
 | `graph.resetLayout(node_id?)` | Clears offsets and positions in the subtree (all without an id). Fires `layout_reset` `{ node_id, nodes }`. |
 | `graph.freezeLayout(node_id?)` | Stores the current position of every member of the block rooted at `node_id` (the root block without one), for network and manual blocks. Fires `layout_frozen`. |
 | `graph.addNode(data, { parent?, index? })` | Adds a node (data format); `index` among its siblings (default last). Fires `node_added`. |
-| `graph.updateNode(id, patch)` | Changes `text`, `style`, `template`, `labels`, `tooltip`, `parent_edge`, `draggable` or custom attributes; `null` clears. `id` can't change; `parent`, `layout`, `arrange`, `offset`, `position` and `collapsed` have their own calls. Fires `node_updated` `{ node_id, node, old_node }`. |
+| `graph.updateNode(id, patch)` | Changes `text`, `style`, `template`, `labels`, `assistant`, `tooltip`, `parent_edge`, `draggable` or custom attributes; `null` clears. `id` can't change; `parent`, `layout`, `arrange`, `offset`, `position` and `collapsed` have their own calls. Fires `node_updated` `{ node_id, node, old_node }`. |
 | `graph.moveNode(id, { offset } \| { position })`, `moveNodes([{ id, offset \| position }])` | Moves as a drop does. Fires `node_moved` / `nodes_moved`. |
 | `graph.reparentNode(id, parent \| null, index?)` | Changes the parent (or makes it top-level); rejects a cycle (`invalid`). Clears its offset. Fires `node_reparented` `{ node_id, parent, old_parent, index }`. |
 | `graph.moveNodeInOrder(id, index)` | Reorders among its siblings. Fires `node_reordered`. |
@@ -456,16 +468,18 @@ The default instance is `graph`; `new graph.GraphView(container, options)` (or `
 | `graph.collapse(id)`, `expand(id)`, `toggle(id)`, `expandAll()`, `collapseToDepth(depth)` | Collapse state. `collapseToDepth(d)` shows depths 0 to `d` (0 = top level): it collapses the nodes at depth `d` that have children and expands those above. Fire `node_collapsed` / `node_expanded` (bulk calls: one `nodes_collapsed` event). |
 | `graph.setNodeDraggable(id, draggable)` | Pin or unpin. Fires `node_draggable_changed`. |
 | `graph.fit(padding?)`, `zoomTo(zoom, point?)`, `centerOn(node_id)`, `getViewport()`, `setViewport({ x, y, zoom })` | Viewport. `x`/`y` are the graph point at the container's top-left. Fire `viewport_changed`. Not saved. |
-| `graph.getNode(id)`, `getNodeShape(id)` | A copy of a node's data (`null` for an unknown id); the shape the node is drawn with and its options in effect (data, defaults and CSS merged), `{ name, options }`, `null` for an unknown or hidden node. |
+| `graph.getEdgeStyle(edge_id)`, `getTreeEdgeStyle(child_id)` | How an edge is drawn: its resolved style (named, inline, layer and default styles merged) with the `routing` and `dash` in effect (`dash` `"solid"` when none); `null` for an unknown or hidden edge. |
+| `graph.getView()` | A copy of the view settings (`view` in the data). |
+| `graph.getNode(id)`, `getEdge(id)`, `getNodeShape(id)` | A copy of a node's or extra edge's data (`null` for an unknown id); the shape the node is drawn with and its options in effect (data, defaults and CSS merged), `{ name, options }`, `null` for an unknown or hidden node. |
 | `graph.getNodeBox(id)` | `{ x, y, width, height }` of the frame in graph coordinates, plus `client` (the same in client coordinates), measured; `null` for an unknown or hidden node. |
 | `graph.targetAt(x, y)`, `highlightTarget(target \| null)` | Hit test and highlight for drops from outside. |
-| `graph.select(node_id, add?)`, `selectEdge(edge_id, add?)`, `unselect...`, `clearSelection()`, `getSelectedNodes()`, `getSelectedEdges()` | Selection, as in the timeline. |
+| `graph.select(node_id, add?)`, `selectEdge(edge_id, add?)`, `selectTreeEdge(child_id, add?)`, `unselect...`, `clearSelection()`, `getSelectedNodes()`, `getSelectedEdges()`, `getSelectedTreeEdges()` | Selection, as in the timeline. A tree edge is named by its child node's id; its style is the child's `parent_edge.style` (`updateNode`). |
 | `graph.isDragging()` | Whether the user is dragging a node, a block or the background right now. |
 | `graph.toSVG()` | The view as a standalone SVG string: frames and edges as SVG, bodies and labels as `<foreignObject>` HTML with the computed styles inlined. **TBD:** a plain-text fallback for tools that don't render `foreignObject`. |
 | `graph.whenSaved()` | Resolves when every change so far has been answered by the backend. |
-| `graph.on(event, handler)` | Change events: `node_added`, `node_updated`, `node_moved`, `nodes_moved`, `node_reparented`, `node_reordered`, `node_removed`, `node_collapsed`, `node_expanded`, `nodes_collapsed`, `node_draggable_changed`, `edge_added`, `edge_updated`, `edge_removed`, `layer_changed`, `layout_changed`, `layout_reset`, `layout_frozen`, `viewport_changed`, `dragging_started`, `dragging_ended`, `save_failed` (`{ action, node_id?, edge_id?, error }`, after the rollback). Returns an unsubscribe function. |
-| `graph.attachEvent(name, handler)`, `detachEvent(id)` | User events: `onNodeClick (node_id, event)`, `onNodeDblClick`, `onEdgeClick (edge_id, event)`, `onBackgroundClick (point, event)`, `onNodeSelected (node_ids)`, `onEdgeSelected (edge_ids)`. In a `function` handler `this` is the view. |
-| `escapeHtml(text)`, `fillTemplate(template, item)` | Exported helpers, also on the global `graph`. |
+| `graph.on(event, handler)` | Change events: `node_added`, `node_updated`, `node_moved`, `nodes_moved`, `node_reparented`, `node_reordered`, `node_removed`, `node_collapsed`, `node_expanded`, `nodes_collapsed`, `node_draggable_changed`, `edge_added`, `edge_updated`, `edge_removed`, `layer_changed`, `view_updated`, `layout_changed`, `layout_reset`, `layout_frozen`, `viewport_changed`, `dragging_started`, `dragging_ended` (`kind`: `node`, `pan` or `edge_end`), `save_failed` (`{ action, node_id?, edge_id?, error }`, after the rollback). Returns an unsubscribe function. |
+| `graph.attachEvent(name, handler)`, `detachEvent(id)` | User events: `onNodeClick (node_id, event)`, `onNodeDblClick`, `onEdgeClick (edge_id, event)`, `onBackgroundClick (point, event)`, `onNodeSelected (node_ids)`, `onEdgeSelected (edge_ids)`, `onTreeEdgeClick (child_id, event)`, `onTreeEdgeSelected (child_ids)`. In a `function` handler `this` is the view. |
+| `escapeHtml(value)`, `fillTemplate(template, item)` | Exported helpers, also on the global `graph`. |
 
 ## REST API
 
@@ -474,7 +488,7 @@ Optional, as in the timeline: `graph.init("graph_here", { api_url })`. Paths are
 | Call | Body | 200 returns | Sent by |
 |------|------|-------------|---------|
 | `GET /views/{view_id}` | | the whole view, with `version` | `load` |
-| `PATCH /views/{view_id}` | only what changes: `name`, `layout`, `labels`, `template`, `node_style`, `edge_style`, `link_layers` (only `visible` per layer in the first version) | `{ version, view }` | `setLayout` (root), `setLayerVisible`, host edits |
+| `PATCH /views/{view_id}` | only what changes: `name`, `layout`, `labels`, `template`, `node_style`, `edge_style`, the boolean settings (`edge_handles`, `reparent`, ...), `height`, `zoom`, `link_layers` (only `visible` per layer in the first version) | `{ version, view }` | `setLayout` (root), `setLayerVisible`, `updateView` |
 | `POST /views/{view_id}/nodes` | `{ node, index? }` | `{ version, node }` | `addNode` |
 | `PATCH /views/{view_id}/nodes/{node_id}` | only what changes, including `parent` + `index`, `layout`, `arrange`, `collapsed`, `offset`, `position`, `draggable` | `{ version, node }` | `updateNode`, `moveNode`, `reparentNode`, `moveNodeInOrder`, `setLayout` (node), `collapse`, `setNodeDraggable` |
 | `PATCH /views/{view_id}/nodes` | `{ nodes: [{ id, ...patch }] }` | `{ version, nodes }` | `moveNodes`, `resetLayout`, `freezeLayout`, `collapseToDepth`, multi-node drags |

@@ -63,9 +63,23 @@ export interface LayoutData {
 /** A preset, layout type or named layout, or a layout object. */
 export type LayoutRef = string | LayoutData;
 
+/**
+ * Where an edge end sits on a node's outline: a point in the node's frame, -1 to 1 from the
+ * center to the frame's edges (x right, y down). The edge ends where the line from the center
+ * through that point leaves the outline. `{ x: 1, y: 0 }` is the middle of the right side.
+ */
+export interface Anchor {
+  x: number;
+  y: number;
+}
+
 export interface ParentEdgeData {
   style?: StyleRef;
   text?: string;
+  /** Where the link leaves the parent. */
+  source_anchor?: Anchor;
+  /** Where the link reaches the node. */
+  target_anchor?: Anchor;
 }
 
 export interface NodeData {
@@ -78,6 +92,8 @@ export interface NodeData {
   layout?: LayoutRef;
   /** Arrangement of this node's own children, overriding its block's layout (hierarchy blocks only). */
   arrange?: Arrangement;
+  /** Placed as an assistant of its parent: beside the line down from the parent, above its other children (hierarchy blocks only). */
+  assistant?: boolean;
   collapsed?: boolean;
   offset?: Point;
   position?: Point;
@@ -96,6 +112,9 @@ export interface EdgeData {
   text?: string;
   style?: StyleRef;
   tooltip?: string;
+  /** Where the edge leaves `from` and reaches `to`; default: facing the other end. */
+  source_anchor?: Anchor;
+  target_anchor?: Anchor;
   [key: string]: unknown;
 }
 
@@ -119,6 +138,13 @@ export interface ViewSettingsData {
   reparent?: boolean;
   selection?: boolean;
   fit?: boolean;
+  /** Handles on the ends of selected edges, for dragging them around their nodes. Default false. */
+  edge_handles?: boolean;
+  /**
+   * Attributes every node made with the built-in menu starts with, for example
+   * `{ title: "New position", score: 50 }`; `new_node`'s result and the menu's text go over them.
+   */
+  node_defaults?: Record<string, unknown>;
   height?: number;
   zoom?: { min?: number; max?: number };
 }

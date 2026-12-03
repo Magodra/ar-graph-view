@@ -44,6 +44,10 @@ describe("hierarchy", () => {
     expect(at(centers, "a1").y).toBe(at(centers, "a2").y);
     expect(at(centers, "a").x).toBeCloseTo((at(centers, "a1").x + at(centers, "a2").x) / 2);
     expect(at(centers, "a").y - at(centers, "r").y).toBe(40 + 48);
+    // The bus halfway between the levels, from the parent's frame center.
+    const { treeInfo } = run(tree());
+    expect(treeInfo.get("r")?.bus).toBe(20 + 24);
+    expect(treeInfo.get("r")?.busMin).toBe(20 + 12);
     expect(overlaps(centers)).toEqual([]);
   });
 
@@ -103,6 +107,36 @@ describe("hierarchy", () => {
     expect(at(centers, "a1").y).toBe(at(centers, "a2").y);
     expect(treeInfo.get("r")?.arrangement).toBe("right");
     expect(treeInfo.get("a")?.arrangement).toBe("row");
+    expect(overlaps(centers)).toEqual([]);
+  });
+
+  it("assistants: beside the parent's line, between the parent and its other children", () => {
+    const d = tree("tree");
+    d.nodes.splice(1, 0, { id: "x", parent: "r", assistant: true }, { id: "y", parent: "r", assistant: true });
+    const { centers, treeInfo } = run(d);
+    const r = at(centers, "r");
+    const x = at(centers, "x");
+    const y = at(centers, "y");
+    expect(x.x + 50).toBe(r.x - 24);
+    expect(y.x - 50).toBe(r.x + 24);
+    expect(x.y).toBe(r.y + 20 + 24 + 20);
+    expect(y.y).toBe(x.y);
+    // The other children a level gap below the assistants.
+    expect(at(centers, "a").y - 20).toBe(x.y + 20 + 48);
+    expect(at(centers, "a").y).toBe(at(centers, "b").y);
+    expect(treeInfo.get("r")?.assistants).toEqual(new Set(["x", "y"]));
+    // The bus to the other children: half a level gap above them, from r's frame center.
+    expect(r.y + treeInfo.get("r")!.bus!).toBe(at(centers, "a").y - 20 - 24);
+    expect(overlaps(centers)).toEqual([]);
+  });
+
+  it("assistants go right of the line when the other children are a column", () => {
+    const d = tree("org");
+    d.nodes.push({ id: "ax", parent: "a", assistant: true });
+    const { centers } = run(d);
+    const a = at(centers, "a");
+    expect(at(centers, "ax").x - 50).toBe(a.x + 24);
+    expect(at(centers, "a1").y).toBeGreaterThan(at(centers, "ax").y);
     expect(overlaps(centers)).toEqual([]);
   });
 

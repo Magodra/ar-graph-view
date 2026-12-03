@@ -45,6 +45,7 @@ export {
   type LayerInfo,
   type NodeBox,
   type NodeShape,
+  type DrawnEdgeStyle,
   type NodeMove,
   type SaveAction,
 } from "./view";
@@ -102,6 +103,7 @@ export const toggle = (id: Id) => instance().toggle(id);
 export const expandAll = () => instance().expandAll();
 export const collapseToDepth = (depth: number) => instance().collapseToDepth(depth);
 export const setNodeDraggable = (id: Id, draggable: boolean) => instance().setNodeDraggable(id, draggable);
+export const updateView = (patch: Parameters<GraphView["updateView"]>[0]) => instance().updateView(patch);
 export const setLayerVisible = (layer: string, visible: boolean) => instance().setLayerVisible(layer, visible);
 export const getLayers = () => instance().getLayers();
 export const openMenu = (target: { node_id: Id } | { edge_id: Id } | "view", point?: Point) => instance().openMenu(target, point);
@@ -117,6 +119,10 @@ export const getViewport = () => instance().getViewport();
 export const setViewport = (state: Partial<ViewportState>) => instance().setViewport(state);
 export const getNodeBox = (id: Id) => instance().getNodeBox(id);
 export const getNode = (id: Id) => instance().getNode(id);
+export const getEdge = (id: Id) => instance().getEdge(id);
+export const getView = () => instance().getView();
+export const getEdgeStyle = (id: Id) => instance().getEdgeStyle(id);
+export const getTreeEdgeStyle = (childId: Id) => instance().getTreeEdgeStyle(childId);
 export const getNodeShape = (id: Id) => instance().getNodeShape(id);
 export const targetAt = (x: number, y: number) => instance().targetAt(x, y);
 export const highlightTarget = (target: DropTarget | null) => instance().highlightTarget(target);
@@ -127,6 +133,9 @@ export const unselectEdge = (id: Id) => instance().unselectEdge(id);
 export const clearSelection = () => instance().clearSelection();
 export const getSelectedNodes = () => instance().getSelectedNodes();
 export const getSelectedEdges = () => instance().getSelectedEdges();
+export const selectTreeEdge = (childId: Id, add?: boolean) => instance().selectTreeEdge(childId, add);
+export const unselectTreeEdge = (childId: Id) => instance().unselectTreeEdge(childId);
+export const getSelectedTreeEdges = () => instance().getSelectedTreeEdges();
 export const isDragging = () => instance().isDragging();
 export const toSVG = () => instance().toSVG();
 export const whenSaved = () => instance().whenSaved();

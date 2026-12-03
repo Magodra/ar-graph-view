@@ -7,7 +7,8 @@
  * the data before it.
  */
 import { ApiError, RestClient } from "./api";
-import { DragController, isControlTarget, type NodeDrag } from "./drag";
+import { DRAG_THRESHOLD, DragController, isControlTarget, type ClickKind, type NodeDrag } from "./drag";
+import { anchorToward } from "./edges";
 import { dragUnit, layoutGraph, type Block, type BlockTree, type GraphLayout } from "./layout/index";
 import { Menu, type ControlsOptions, type MenuTexts, type NewNodeContext } from "./menu";
 import {
@@ -24,10 +25,10 @@ import {
   removeNodeFrom,
   type LinkLayer,
 } from "./model";
-import { Renderer, domMeasurer, type GraphTemplates, type Measurer, type RenderContext } from "./render";
+import { Renderer, domMeasurer, type EdgeView, type GraphTemplates, type Measurer, type RenderContext } from "./render";
 import { ShapeRegistry, globalShapes, type ShapeDefinition, type ShapeOptions } from "./shapes";
 import { toSVG } from "./svg";
-import type { Arrangement, DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point, Rect } from "./types";
+import type { Anchor, Arrangement, DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point, Rect, Routing, StyleProps, ViewSettingsData } from "./types";
 import { ARRANGEMENTS } from "./layout/options";
 import { Viewport, type ViewportState } from "./viewport";
 
@@ -73,13 +74,14 @@ export interface GraphEvents {
   edge_updated: { edge_id: Id; edge: EdgeData; old_edge: EdgeData };
   edge_removed: { edge_id: Id; edge: EdgeData };
   layer_changed: { layer: string; visible: boolean };
+  view_updated: { view: ViewSettingsData; old_view: ViewSettingsData };
   /** `children`: the node's children arrangement (`arrange`) changed, not its own layout. */
   layout_changed: { node_id: Id | null; layout: LayoutRef | null; children?: boolean };
   layout_reset: { node_id: Id | null; nodes: Id[] };
   layout_frozen: { node_id: Id | null; nodes: Id[] };
   viewport_changed: ViewportState;
-  dragging_started: { kind: "node" | "pan"; node_id: Id | null };
-  dragging_ended: { kind: "node" | "pan"; node_id: Id | null; dropped: boolean };
+  dragging_started: { kind: "node" | "pan" | "edge_end"; node_id: Id | null };
+  dragging_ended: { kind: "node" | "pan" | "edge_end"; node_id: Id | null; dropped: boolean };
   save_failed: { action: SaveAction; node_id?: Id; edge_id?: Id; error: unknown };
 }
 
@@ -92,6 +94,9 @@ export interface GraphHandlers {
   onBackgroundClick: (point: Point, event: MouseEvent) => void;
   onNodeSelected: (nodeIds: Id[]) => void;
   onEdgeSelected: (edgeIds: Id[]) => void;
+  /** A tree edge (the link from a node to its parent), by the child node's id. */
+  onTreeEdgeClick: (childId: Id, event: MouseEvent) => void;
+  onTreeEdgeSelected: (childIds: Id[]) => void;
 }
 
 /** A change queued behind one whose save failed. */
@@ -110,6 +115,9 @@ export interface NodeBox extends Rect {
   client: Rect;
 }
 
+/** An edge's style as drawn: the resolved style properties, with `routing` and `dash` always set. */
+export type DrawnEdgeStyle = StyleProps & { routing: Routing; dash: string };
+
 /** A node's shape as drawn: its name and the shape options in effect. */
 export interface NodeShape {
   name: string;
@@ -117,6 +125,22 @@ export interface NodeShape {
 }
 
 type Request = (api: RestClient, viewId: Id, version: number | undefined) => Promise<{ version?: number; node?: NodeData; nodes?: NodeData[]; edge?: EdgeData }>;
+
+/** An edge end: an extra edge (`id`) or a tree edge (`child`), which end, and the node it's on. */
+interface EdgeEnd {
+  id: Id | null;
+  child?: Id;
+  key: "source_anchor" | "target_anchor";
+  node: Id;
+}
+
+/** The child node's id of a tree edge element (`data-tree`). */
+const treeIdOf = (el: Element | null | undefined): Id | null => {
+  if (!(el instanceof HTMLElement || el instanceof SVGElement)) return null;
+  const raw = el.dataset.tree;
+  if (raw === undefined) return null;
+  return el.dataset.treeType === "number" ? Number(raw) : raw;
+};
 
 const idOf = (el: Element | null | undefined): Id | null => {
   if (!(el instanceof HTMLElement || el instanceof SVGElement)) return null;
@@ -151,6 +175,8 @@ export class GraphView {
   private version: number | undefined;
   private selectedNodes: Id[] = [];
   private selectedEdges: Id[] = [];
+  /** Selected tree edges, by child node id. They count as edges: selecting one clears the nodes. */
+  private selectedTreeEdges: Id[] = [];
   private listeners = new Map<string, Set<(event: never) => void>>();
   private handlers = new Map<number, { name: GraphEventName; fn: (...args: never[]) => void }>();
   private nextHandler = 1;
@@ -182,6 +208,7 @@ export class GraphView {
     this.drag = new DragController(this.root, this.renderer.stage, {
       nodeAt: (target) => (target instanceof Element ? idOf(target.closest(".grv-node")) : null),
       edgeAt: (target) => (target instanceof Element ? idOf(target.closest(".grv-edge, .grv-edge-label")) : null),
+      treeEdgeAt: (target) => (target instanceof Element ? treeIdOf(target.closest(".grv-edge--tree, .grv-edge-label")) : null),
       isControl: isControlTarget,
       beginNodeDrag: (id) => this.beginNodeDrag(id),
       panBy: (dx, dy) => this.viewport.panBy(dx, dy),
@@ -194,7 +221,15 @@ export class GraphView {
     this.menu = new Menu(this);
     this.listen(this.renderer.stage, "wheel", (e) => this.wheel(e), { passive: false });
     this.listen(this.renderer.stage, "click", (e) => this.controlClick(e));
+    this.listen(this.renderer.stage, "pointerdown", (e) => this.handleDown(e));
     this.listen(this.renderer.stage, "dblclick", (e) => {
+      const handle = (e.target as Element | null)?.closest?.(".grv-edge-handle");
+      if (handle) {
+        // Double-click on a handle: that end faces the other end again.
+        const end = this.handleInfo(handle);
+        if (end) void this.saveAnchor(end, null).catch(() => {});
+        return;
+      }
       const id = idOf((e.target as Element | null)?.closest?.(".grv-node"));
       if (id !== null && !isControlTarget(e.target)) this.fire("onNodeDblClick", id, e);
     });
@@ -256,14 +291,18 @@ export class GraphView {
     // Drop selected items that are gone.
     const nodes = this.selectedNodes.filter((id) => model.byId.has(id) && model.isVisible(id));
     const edges = this.selectedEdges.filter((id) => model.edgeById.has(id));
+    const trees = this.selectedTreeEdges.filter((id) => model.byId.get(id)?.parent !== undefined && model.isVisible(id));
     const nodesChanged = nodes.length !== this.selectedNodes.length;
     const edgesChanged = edges.length !== this.selectedEdges.length;
+    const treesChanged = trees.length !== this.selectedTreeEdges.length;
     this.selectedNodes = nodes;
     this.selectedEdges = edges;
-    if (model.data.view?.selection === false) this.selectedNodes = this.selectedEdges = [];
+    this.selectedTreeEdges = trees;
+    if (model.data.view?.selection === false) this.selectedNodes = this.selectedEdges = this.selectedTreeEdges = [];
     this.render();
     if (nodesChanged) this.fire("onNodeSelected", [...this.selectedNodes]);
     if (edgesChanged) this.fire("onEdgeSelected", [...this.selectedEdges]);
+    if (treesChanged) this.fire("onTreeEdgeSelected", [...this.selectedTreeEdges]);
   }
 
   private ctx(): RenderContext {
@@ -274,7 +313,9 @@ export class GraphView {
       measurer: this.measurer,
       selectedNodes: new Set(this.selectedNodes),
       selectedEdges: new Set(this.selectedEdges),
+      selectedTreeEdges: new Set(this.selectedTreeEdges),
       collapsible: this.model!.data.view?.collapsible !== false,
+      edgeHandles: this.model!.data.view?.edge_handles === true,
       menu: !!this.controls?.menu,
     };
   }
@@ -324,6 +365,7 @@ export class GraphView {
 
   destroy(): void {
     this.drag.destroy();
+    this.endDrag?.stop();
     this.menu.destroy();
     this.resizeObserver?.disconnect();
     for (const fn of this.cleanup) fn();
@@ -811,18 +853,35 @@ export class GraphView {
   select(id: Id, add = false): boolean {
     if (!this.selectionOn() || !this.model?.byId.has(id)) return false;
     const hadEdges = this.selectedEdges.length > 0;
+    const hadTrees = this.selectedTreeEdges.length > 0;
     this.selectedEdges = [];
+    this.selectedTreeEdges = [];
     this.selectedNodes = add ? [...this.selectedNodes.filter((n) => n !== id), id] : [id];
-    this.selectionChanged(true, hadEdges);
+    this.selectionChanged(true, hadEdges, hadTrees);
     return true;
   }
 
   selectEdge(id: Id, add = false): boolean {
     if (!this.selectionOn() || !this.model?.edgeById.has(id)) return false;
     const hadNodes = this.selectedNodes.length > 0;
+    const hadTrees = this.selectedTreeEdges.length > 0 && !add;
     this.selectedNodes = [];
+    if (!add) this.selectedTreeEdges = [];
     this.selectedEdges = add ? [...this.selectedEdges.filter((e) => e !== id), id] : [id];
-    this.selectionChanged(hadNodes, true);
+    this.selectionChanged(hadNodes, true, hadTrees);
+    return true;
+  }
+
+  /** Selects the tree edge from a node to its parent (by the node's id). With `add`, keeps the other edges. */
+  selectTreeEdge(childId: Id, add = false): boolean {
+    const model = this.model;
+    if (!this.selectionOn() || model?.byId.get(childId)?.parent === undefined || !model.isVisible(childId)) return false;
+    const hadNodes = this.selectedNodes.length > 0;
+    const hadEdges = this.selectedEdges.length > 0 && !add;
+    this.selectedNodes = [];
+    if (!add) this.selectedEdges = [];
+    this.selectedTreeEdges = add ? [...this.selectedTreeEdges.filter((e) => e !== childId), childId] : [childId];
+    this.selectionChanged(hadNodes, hadEdges, true);
     return true;
   }
 
@@ -840,13 +899,22 @@ export class GraphView {
     return true;
   }
 
+  unselectTreeEdge(childId: Id): boolean {
+    if (!this.selectedTreeEdges.includes(childId)) return false;
+    this.selectedTreeEdges = this.selectedTreeEdges.filter((e) => e !== childId);
+    this.selectionChanged(false, false, true);
+    return true;
+  }
+
   clearSelection(): void {
     const nodes = this.selectedNodes.length > 0;
     const edges = this.selectedEdges.length > 0;
-    if (!nodes && !edges) return;
+    const trees = this.selectedTreeEdges.length > 0;
+    if (!nodes && !edges && !trees) return;
     this.selectedNodes = [];
     this.selectedEdges = [];
-    this.selectionChanged(nodes, edges);
+    this.selectedTreeEdges = [];
+    this.selectionChanged(nodes, edges, trees);
   }
 
   getSelectedNodes(): Id[] {
@@ -857,20 +925,29 @@ export class GraphView {
     return [...this.selectedEdges];
   }
 
-  private selectionChanged(nodes: boolean, edges: boolean): void {
+  /** The selected tree edges, by their child node's id. */
+  getSelectedTreeEdges(): Id[] {
+    return [...this.selectedTreeEdges];
+  }
+
+  private selectionChanged(nodes: boolean, edges: boolean, trees = false): void {
     const selNodes = new Set(this.selectedNodes);
     const selEdges = new Set(this.selectedEdges);
+    const selTrees = new Set(this.selectedTreeEdges);
     for (const [id, view] of this.renderer.nodes) view.el.classList.toggle("grv-node--selected", selNodes.has(id));
     for (const e of this.renderer.edges) {
-      const on = e.id !== null && selEdges.has(e.id);
+      const on = e.id !== null ? selEdges.has(e.id) : e.child !== undefined && selTrees.has(e.child);
       e.el.classList.toggle("grv-edge--selected", on);
       e.label?.classList.toggle("grv-edge-label--selected", on);
     }
+    this.renderer.raiseSelected();
+    this.renderer.drawHandles((e) => (e.id !== null ? selEdges.has(e.id) : e.child !== undefined && selTrees.has(e.child)), this.model?.data.view?.edge_handles === true);
     if (nodes) this.fire("onNodeSelected", [...this.selectedNodes]);
     if (edges) this.fire("onEdgeSelected", [...this.selectedEdges]);
+    if (trees) this.fire("onTreeEdgeSelected", [...this.selectedTreeEdges]);
   }
 
-  private click(kind: "node" | "edge" | "background", id: Id | null, event: PointerEvent): void {
+  private click(kind: ClickKind, id: Id | null, event: PointerEvent): void {
     this.root.focus({ preventScroll: true });
     if (this.menu.handleClick(kind, id)) return;
     const multi = event.ctrlKey || event.metaKey;
@@ -888,10 +965,19 @@ export class GraphView {
         if (multi) {
           if (this.selectedEdges.includes(id)) this.unselectEdge(id);
           else this.selectEdge(id, true);
-        } else if (this.selectedEdges.length === 1 && this.selectedEdges[0] === id) this.clearSelection();
+        } else if (this.selectedEdges.length === 1 && this.selectedTreeEdges.length === 0 && this.selectedEdges[0] === id) this.clearSelection();
         else this.selectEdge(id);
       }
       this.fire("onEdgeClick", id, event);
+    } else if (kind === "tree_edge" && id !== null) {
+      if (this.selectionOn()) {
+        if (multi) {
+          if (this.selectedTreeEdges.includes(id)) this.unselectTreeEdge(id);
+          else this.selectTreeEdge(id, true);
+        } else if (this.selectedTreeEdges.length === 1 && this.selectedEdges.length === 0 && this.selectedTreeEdges[0] === id) this.clearSelection();
+        else this.selectTreeEdge(id);
+      }
+      this.fire("onTreeEdgeClick", id, event);
     } else if (kind === "background") {
       this.clearSelection();
       this.fire("onBackgroundClick", this.viewport.toGraph(event.clientX, event.clientY), event);
@@ -915,7 +1001,122 @@ export class GraphView {
 
   /** Whether the user is dragging a node or panning right now. */
   isDragging(): boolean {
-    return this.drag.isDragging();
+    return this.drag.isDragging() || this.endDrag !== null;
+  }
+
+  // -- Edge end handles -------------------------------------------------------
+
+  /** The edge end being dragged by its handle. */
+  private endDrag: { end: EdgeEnd; anchor: Anchor | null; moved: boolean; x: number; y: number; stop: () => void } | null = null;
+
+  /** Which edge end a handle element is for, and the node it sits on. */
+  private handleInfo(el: Element): EdgeEnd | null {
+    if (!(el instanceof SVGElement)) return null;
+    const which = el.dataset.end === "source" ? "source_anchor" : "target_anchor";
+    const model = this.model;
+    if (!model) return null;
+    const id = idOf(el);
+    if (id !== null) {
+      const edge = model.edgeById.get(id);
+      return edge ? { id, key: which, node: which === "source_anchor" ? edge.from : edge.to } : null;
+    }
+    const child = treeIdOf(el);
+    const node = child === null ? undefined : model.byId.get(child);
+    if (!node || node.parent === undefined) return null;
+    return { id: null, child: node.id, key: which, node: which === "source_anchor" ? node.parent : node.id };
+  }
+
+  private handleDown(e: PointerEvent): void {
+    const handle = (e.target as Element | null)?.closest?.(".grv-edge-handle");
+    if (!handle || e.button !== 0 || this.endDrag || !this.layout) return;
+    const end = this.handleInfo(handle);
+    if (!end) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const move = (ev: PointerEvent) => {
+      const drag = this.endDrag;
+      if (!drag || !this.layout) return;
+      if (!drag.moved) {
+        if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        this.emit("dragging_started", { kind: "edge_end", node_id: end.node });
+      }
+      const frame = this.renderer.frame(this.layout, end.node);
+      if (!frame) return;
+      drag.anchor = anchorToward(frame, this.viewport.toGraph(ev.clientX, ev.clientY));
+      if (!drag.anchor) return;
+      this.renderer.preview = { id: end.id, child: end.child, [end.key]: drag.anchor };
+      this.renderer.drawEdges(this.ctx(), this.layout);
+    };
+    const finish = (save: boolean) => {
+      const drag = this.endDrag;
+      if (!drag) return;
+      drag.stop();
+      this.endDrag = null;
+      this.renderer.preview = null;
+      if (drag.moved) {
+        if (save && drag.anchor) void this.saveAnchor(end, drag.anchor).catch(() => {});
+        else if (this.layout) this.renderer.drawEdges(this.ctx(), this.layout);
+        this.emit("dragging_ended", { kind: "edge_end", node_id: end.node, dropped: save && !!drag.anchor });
+      }
+    };
+    const up = () => finish(true);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") finish(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("keydown", key);
+    this.endDrag = {
+      end,
+      anchor: null,
+      moved: false,
+      x: e.clientX,
+      y: e.clientY,
+      stop: () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        window.removeEventListener("keydown", key);
+      },
+    };
+  }
+
+  /** Stores where an edge end sits on its node (`null`: facing the other end again). */
+  private saveAnchor(end: EdgeEnd, anchor: Anchor | null): Promise<boolean> {
+    if (end.id !== null) return this.updateEdge(end.id, { [end.key]: anchor });
+    const { [end.key]: _old, ...rest } = this.model!.byId.get(end.child!)?.parent_edge ?? {};
+    const parentEdge = anchor ? { ...rest, [end.key]: anchor } : rest;
+    return this.updateNode(end.child!, { parent_edge: Object.keys(parentEdge).length ? parentEdge : null });
+  }
+
+  // -- View settings ------------------------------------------------------------
+
+  /**
+   * Changes view settings (`name`, `template`, `labels`, `node_style`, `edge_style`,
+   * `labels_in_layout`, `collapsible`, `reparent`, `selection`, `fit`, `edge_handles`,
+   * `node_defaults`, `height`, `zoom`); `null` clears one. The root layout and link layers have their own calls.
+   * Fires `view_updated`.
+   */
+  updateView(patch: Partial<Record<keyof ViewSettingsData, unknown>>): Promise<boolean> {
+    for (const key of ["id", "layout", "link_layers"]) {
+      if (key in (patch ?? {})) return Promise.reject(new GraphError("invalid", `Change "${key}" with its own call (setLayout, setLayerVisible)`));
+    }
+    let old: ViewSettingsData;
+    try {
+      old = clone(this.data.view ?? {});
+      if (JSON.stringify(patchView(this.data, patch)) === JSON.stringify(this.data)) return Promise.resolve(false);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.commit(
+      "update_view",
+      {},
+      () => patchView(this.data, patch),
+      () => this.emit("view_updated", { view: clone(this.data.view ?? {}), old_view: old }),
+      (api, viewId, version) => api.patchView(viewId, patch, version),
+    );
   }
 
   /** The nodes that move with a drag unit. */
@@ -1111,6 +1312,36 @@ export class GraphView {
   getNode(id: Id): NodeData | null {
     const node = this.model?.byId.get(id);
     return node ? structuredClone(node) : null;
+  }
+
+  /** A copy of the view settings (`view` in the data); empty before data is loaded. */
+  getView(): ViewSettingsData {
+    return structuredClone(this.model?.data.view ?? {});
+  }
+
+  /** A copy of an extra edge's data (data format), or null for an unknown id. */
+  getEdge(id: Id): EdgeData | null {
+    const edge = this.model?.edgeById.get(id);
+    return edge ? structuredClone(edge) : null;
+  }
+
+  /**
+   * How an extra edge is drawn: its resolved style (named, inline, layer and default styles
+   * merged) with the `routing` and `dash` in effect. Null for an unknown or hidden edge.
+   */
+  getEdgeStyle(id: Id): DrawnEdgeStyle | null {
+    return this.drawnStyle(this.renderer.edges.find((e) => e.id === id));
+  }
+
+  /** The same for the tree edge from a node to its parent, by the node's id. */
+  getTreeEdgeStyle(childId: Id): DrawnEdgeStyle | null {
+    return this.drawnStyle(this.renderer.edges.find((e) => e.id === null && e.child === childId));
+  }
+
+  private drawnStyle(edge: EdgeView | undefined): DrawnEdgeStyle | null {
+    if (!edge) return null;
+    const dash = typeof edge.style.dash === "string" ? edge.style.dash : "solid";
+    return { ...structuredClone(edge.style), routing: edge.routing, dash };
   }
 
   /**

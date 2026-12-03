@@ -329,6 +329,7 @@ components:
         labels: { $ref: "#/components/schemas/Labels" }
         layout: { $ref: "#/components/schemas/LayoutRef" }
         arrange: { type: string, enum: [row, column, grid, both, left, right], description: "Arrangement of this node's own children, overriding its block's hierarchy layout." }
+        assistant: { type: boolean, description: "Placed as an assistant of its parent: beside the line down from the parent, above its other children." }
         collapsed: { type: boolean }
         offset: { $ref: "#/components/schemas/Point" }
         position: { $ref: "#/components/schemas/Point" }
@@ -338,8 +339,17 @@ components:
           properties:
             style: { $ref: "#/components/schemas/StyleRef" }
             text: { type: string }
+            source_anchor: { $ref: "#/components/schemas/Anchor" }
+            target_anchor: { $ref: "#/components/schemas/Anchor" }
         tooltip: { type: string }
       additionalProperties: true
+    Anchor:
+      type: object
+      description: Where an edge end sits on a node's outline, as a point in the node's frame, -1 to 1 from the center to the frame's edges (x right, y down; not both 0). The edge ends where the line from the center through that point leaves the outline.
+      required: [x, y]
+      properties:
+        x: { type: number, minimum: -1, maximum: 1 }
+        y: { type: number, minimum: -1, maximum: 1 }
     NodePatch:
       type: object
       description: Only the fields that change; null clears an optional field or removes a custom attribute. `id` can't change. `parent` (null for top-level) may come with `index`; a cycle is 422.
@@ -352,6 +362,7 @@ components:
         labels: { oneOf: [{ $ref: "#/components/schemas/Labels" }, { type: "null" }] }
         layout: { $ref: "#/components/schemas/LayoutRef" }
         arrange: { type: [string, "null"], enum: [row, column, grid, both, left, right, null] }
+        assistant: { type: [boolean, "null"] }
         collapsed: { type: boolean }
         offset: { oneOf: [{ $ref: "#/components/schemas/Point" }, { type: "null" }] }
         position: { oneOf: [{ $ref: "#/components/schemas/Point" }, { type: "null" }] }
@@ -370,6 +381,8 @@ components:
         text: { type: string }
         style: { $ref: "#/components/schemas/StyleRef" }
         tooltip: { type: string }
+        source_anchor: { $ref: "#/components/schemas/Anchor" }
+        target_anchor: { $ref: "#/components/schemas/Anchor" }
       additionalProperties: true
     LinkLayer:
       type: object
@@ -393,6 +406,8 @@ components:
         reparent: { type: boolean }
         selection: { type: boolean }
         fit: { type: boolean }
+        edge_handles: { type: boolean, description: "Handles on the ends of selected edges, for dragging them around their nodes. Default false." }
+        node_defaults: { type: object, additionalProperties: true, description: "Attributes every node made with the built-in menu starts with (not id or parent)." }
         height: { type: number }
         zoom:
           type: object

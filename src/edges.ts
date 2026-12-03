@@ -5,7 +5,7 @@
 import { axis } from "./layout/item";
 import type { TreeInfo } from "./layout/hierarchy";
 import type { ResolvedShape } from "./shapes";
-import type { ArrowKind, Point, Routing } from "./types";
+import type { Anchor, ArrowKind, Point, Routing } from "./types";
 
 /** A placed node frame: its center and size. */
 export interface Frame {
@@ -38,8 +38,128 @@ export function boundaryPoint(f: Frame, toward: Point): Point {
   return { x: f.x + b.x, y: f.y + b.y };
 }
 
+/** The point on the frame's outline for an anchor. */
+export function anchorPoint(f: Frame, a: Anchor): Point {
+  return boundaryPoint(f, { x: f.x + (a.x * f.width) / 2, y: f.y + (a.y * f.height) / 2 });
+}
+
+/**
+ * The anchor for a point (graph coordinates) seen from the frame's center: scaled onto the
+ * frame's box, so the larger of |x| and |y| is 1. Near the middle of a side it snaps to it, so
+ * elbow edges come out straight. Null at the center.
+ */
+export function anchorToward(f: Frame, p: Point): Anchor | null {
+  let x = (p.x - f.x) / (f.width / 2);
+  let y = (p.y - f.y) / (f.height / 2);
+  const m = Math.max(Math.abs(x), Math.abs(y));
+  if (m < 1e-9) return null;
+  x /= m;
+  y /= m;
+  if (Math.abs(x) < 0.08) x = 0;
+  if (Math.abs(y) < 0.08) y = 0;
+  const r = (v: number) => Math.round(v * 1000) / 1000 || 0;
+  return { x: r(x), y: r(y) };
+}
+
+/** Whether an anchor (or a point's direction) is on a left or right side rather than the top or bottom. */
+const horizontal = (a: Anchor) => Math.abs(a.x) >= Math.abs(a.y);
+/** The middle of the side that faces a point. */
+const facing = (f: Frame, p: Point): Anchor => {
+  const dx = (p.x - f.x) / (f.width / 2);
+  const dy = (p.y - f.y) / (f.height / 2);
+  return Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
+};
+
+/**
+ * An edge with one or both ends anchored on the outlines. A free end faces the other end:
+ * the middle of the facing side for elbow (orthogonal) edges, the outline towards the other end
+ * otherwise. Elbow edges leave and enter at right angles to the sides; curved edges too.
+ */
+export function anchoredRoute(a: Frame, b: Frame, routing: Routing, source?: Anchor, target?: Anchor): Route {
+  const toAnchor = (f: Frame, p: Point): Anchor => ({ x: (p.x - f.x) / (f.width / 2), y: (p.y - f.y) / (f.height / 2) });
+  let sa = source;
+  let ta = target;
+  let start = sa ? anchorPoint(a, sa) : null;
+  let end = ta ? anchorPoint(b, ta) : null;
+  if (!start) {
+    const other = end ?? b;
+    sa = routing === "orthogonal" ? facing(a, other) : toAnchor(a, boundaryPoint(a, other));
+    start = anchorPoint(a, sa);
+  }
+  if (!end) {
+    ta = routing === "orthogonal" ? facing(b, start) : toAnchor(b, boundaryPoint(b, start));
+    end = anchorPoint(b, ta);
+  }
+  const ha = horizontal(sa!);
+  const hb = horizontal(ta!);
+  if (routing === "straight") return { kind: "poly", points: [start, end] };
+  if (routing === "curved") {
+    // Leave and arrive square to the sides, pulled out by a third of the distance.
+    const k = Math.max(24, len(sub(end, start)) / 3);
+    const out = (an: Anchor, h: boolean): Point => (h ? { x: Math.sign(an.x) || 1, y: 0 } : { x: 0, y: Math.sign(an.y) || 1 });
+    return { kind: "cubic", points: [start, add(start, mul(out(sa!, ha), k)), add(end, mul(out(ta!, hb), k)), end] };
+  }
+  return { kind: "poly", points: elbow(start, ha ? { x: Math.sign(sa!.x) || 1, y: 0 } : { x: 0, y: Math.sign(sa!.y) || 1 }, end, hb ? { x: Math.sign(ta!.x) || 1, y: 0 } : { x: 0, y: Math.sign(ta!.y) || 1 }) };
+}
+
+/** How far an elbow edge runs straight out of a side before it may turn. */
+const STUB = 20;
+
+/**
+ * An orthogonal path from `a`, leaving in direction `da` (a unit axis vector, out of its node),
+ * to `b`, arriving from direction `db` (out of its node): at most five segments, always leaving
+ * and arriving square to the sides and at least `STUB` out before turning back.
+ */
+export function elbow(a: Point, da: Point, b: Point, db: Point): Point[] {
+  const ha = da.x !== 0;
+  const hb = db.x !== 0;
+  // Ahead of a point along its direction, by at least STUB.
+  const ahead = (from: Point, d: Point, to: Point) => (to.x - from.x) * d.x + (to.y - from.y) * d.y >= STUB;
+  let points: Point[];
+  if (ha === hb) {
+    // Parallel sides: one cross segment between them, or around when they face the same way.
+    const axis = ha ? "x" : "y";
+    const other = ha ? "y" : "x";
+    const sa = ha ? da.x : da.y;
+    const sb = ha ? db.x : db.y;
+    const at = (m: number, n: number): Point => (ha ? { x: m, y: n } : { x: n, y: m });
+    if (sa === sb) {
+      const m = sa > 0 ? Math.max(a[axis], b[axis]) + STUB : Math.min(a[axis], b[axis]) - STUB;
+      points = [a, at(m, a[other]), at(m, b[other]), b];
+    } else {
+      const m = (a[axis] + b[axis]) / 2;
+      if ((m - a[axis]) * sa >= STUB && (m - b[axis]) * sb >= STUB) points = [a, at(m, a[other]), at(m, b[other]), b];
+      else {
+        const ma = a[axis] + sa * STUB;
+        const mb = b[axis] + sb * STUB;
+        const n = (a[other] + b[other]) / 2;
+        points = [a, at(ma, a[other]), at(ma, n), at(mb, n), at(mb, b[other]), b];
+      }
+    }
+  } else {
+    // Perpendicular sides: one corner when it's ahead of both ends, else step out and go around.
+    const corner = ha ? { x: b.x, y: a.y } : { x: a.x, y: b.y };
+    if (ahead(a, da, corner) && ahead(b, db, corner)) points = [a, corner, b];
+    else {
+      const a1 = { x: a.x + da.x * STUB, y: a.y + da.y * STUB };
+      const b1 = { x: b.x + db.x * STUB, y: b.y + db.y * STUB };
+      points = [a, a1, ha ? { x: a1.x, y: b1.y } : { x: b1.x, y: a1.y }, b1, b];
+    }
+  }
+  // Drop repeated and collinear points.
+  const out: Point[] = [];
+  for (const p of points) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.x - p.x) < 1e-6 && Math.abs(last.y - p.y) < 1e-6) continue;
+    const prev = out[out.length - 2];
+    if (prev && last && ((Math.abs(prev.x - last.x) < 1e-6 && Math.abs(last.x - p.x) < 1e-6) || (Math.abs(prev.y - last.y) < 1e-6 && Math.abs(last.y - p.y) < 1e-6))) out.pop();
+    out.push(p);
+  }
+  return out;
+}
+
 /** A tree edge from a parent to a child in a hierarchy: a bus for rows and grids, a spine for columns and hanging children. */
-export function treeRoute(parent: Frame, child: Frame, info: TreeInfo): Route {
+export function treeRoute(parent: Frame, child: Frame, info: TreeInfo, assistant = false): Route {
   const ax = axis(info.direction);
   const p = ax.rectToL(rectOf(parent));
   const c = ax.rectToL(rectOf(child));
@@ -50,7 +170,7 @@ export function treeRoute(parent: Frame, child: Frame, info: TreeInfo): Route {
     const end = { c: c.c, m: c.m + c.H / 2 };
     return { kind: "poly", points: [pt(start.c, start.m), pt(start.c, end.m), pt(end.c, end.m)] };
   }
-  if (info.arrangement === "both" || info.arrangement === "left" || info.arrangement === "right") {
+  if (assistant || info.arrangement === "both" || info.arrangement === "left" || info.arrangement === "right") {
     // Down the spine from the parent's center, then across to the child's near side.
     const sc = p.c + p.W / 2;
     const end = { c: c.c + c.W / 2 < sc ? c.c + c.W : c.c, m: c.m + c.H / 2 };
@@ -58,7 +178,15 @@ export function treeRoute(parent: Frame, child: Frame, info: TreeInfo): Route {
   }
   const start = { c: p.c + p.W / 2, m: p.m + p.H };
   const end = { c: c.c + c.W / 2, m: c.m };
-  const mid = (start.m + end.m) / 2;
+  let mid = (start.m + end.m) / 2;
+  if (info.bus !== undefined) {
+    // The bus the layout gave the row, shared by all children: a child moved further away gets a
+    // longer drop; one moved closer pulls its own bus along, but never closer to the parent than
+    // a quarter of the level gap past its box (so not through its labels).
+    const near = (info.levelGap ?? 48) / 4;
+    const center = p.m + p.H / 2;
+    mid = Math.max(center + (info.busMin ?? p.H / 2 + near), Math.min(center + info.bus, end.m - near));
+  }
   return { kind: "poly", points: [pt(start.c, start.m), pt(start.c, mid), pt(end.c, mid), pt(end.c, end.m)] };
 }
 

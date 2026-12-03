@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { GraphError } from "./model";
-import { click, drag, makeView, nodeEl } from "./test-utils";
+import { click, drag, makeView, nodeEl, pointer } from "./test-utils";
 import type { GraphData } from "./types";
 import { GraphView } from "./view";
 
@@ -95,6 +95,7 @@ describe("rendering", () => {
     });
     expect(view.getNode("a")).toEqual({ id: "a", style: ["star", { points: 8 }], cost: 3 });
     expect(view.getNode("x")).toBeNull();
+    expect(view.getEdge("x")).toBeNull();
     view.getNode("a")!.cost = 9;
     expect(view.getNode("a")!.cost).toBe(3);
     expect(view.getNodeShape("a")).toEqual({ name: "star", options: { points: 8, inner: 0.5 } });
@@ -258,6 +259,90 @@ describe("pointer", () => {
     click(view.root.querySelector(".grv-stage")!);
     expect(view.getSelectedEdges()).toEqual([]);
     expect(selected).toHaveBeenLastCalledWith([]);
+  });
+
+  it("clicks select tree edges, by the child's id", async () => {
+    const view = makeView();
+    view.parse(data());
+    const selected = vi.fn();
+    const clicked = vi.fn();
+    view.attachEvent("onTreeEdgeSelected", selected);
+    view.attachEvent("onTreeEdgeClick", clicked);
+    const treeHit = (child: number) => view.root.querySelector(`.grv-edge--tree[data-tree="${child}"] .grv-edge-hit`)!;
+    click(nodeEl(view, 2));
+    click(treeHit(4));
+    expect(view.getSelectedTreeEdges()).toEqual([4]);
+    expect(typeof view.getSelectedTreeEdges()[0]).toBe("number");
+    expect(view.getSelectedNodes()).toEqual([]);
+    expect(clicked).toHaveBeenCalledWith(4, expect.anything());
+    expect(view.root.querySelector('.grv-edge--tree[data-tree="4"]')!.classList.contains("grv-edge--selected")).toBe(true);
+    // Ctrl+Click adds edges of either kind; a plain click on an extra edge replaces.
+    click(treeHit(3), { ctrlKey: true });
+    click(view.root.querySelector('.grv-edge[data-id="e1"] .grv-edge-hit')!, { ctrlKey: true });
+    expect(view.getSelectedTreeEdges()).toEqual([4, 3]);
+    expect(view.getSelectedEdges()).toEqual(["e1"]);
+    click(view.root.querySelector('.grv-edge[data-id="e1"] .grv-edge-hit')!);
+    expect(view.getSelectedTreeEdges()).toEqual([]);
+    expect(view.getEdge("e1")).toEqual({ id: "e1", from: 4, to: 3, text: "depends" });
+    expect(selected).toHaveBeenLastCalledWith([]);
+    // Re-rendering keeps the selection; a node's style change of its parent edge is just a node patch.
+    expect(view.selectTreeEdge(4)).toBe(true);
+    expect(view.selectTreeEdge(1)).toBe(false); // top level: no tree edge
+    expect(view.getTreeEdgeStyle(4)).toMatchObject({ routing: "orthogonal", dash: "solid" });
+    expect(view.getEdgeStyle("e1")).toMatchObject({ routing: "straight", dash: "solid" });
+    expect(view.getTreeEdgeStyle(1)).toBeNull();
+    await view.updateNode(4, { parent_edge: { style: { dash: "dashed", routing: "curved" } } });
+    expect(view.getTreeEdgeStyle(4)).toMatchObject({ routing: "curved", dash: "dashed" });
+    expect(view.getSelectedTreeEdges()).toEqual([4]);
+    expect(view.root.querySelector('.grv-edge--tree[data-tree="4"]')!.classList.contains("grv-edge--selected")).toBe(true);
+    // Hiding the child drops it.
+    await view.collapse(2);
+    expect(view.getSelectedTreeEdges()).toEqual([]);
+    expect(selected).toHaveBeenLastCalledWith([]);
+  });
+
+  it("edge handles: shown on selected edges with view.edge_handles; dragging one stores an anchor", async () => {
+    const view = makeView();
+    view.parse(data());
+    const handles = () => view.root.querySelectorAll(".grv-edge-handle");
+    view.selectEdge("e1");
+    expect(handles()).toHaveLength(0);
+    const updated = vi.fn();
+    view.on("view_updated", updated);
+    await view.updateView({ edge_handles: true });
+    expect(updated.mock.calls[0][0].view.edge_handles).toBe(true);
+    expect("edge_handles" in updated.mock.calls[0][0].old_view).toBe(false);
+    expect(handles()).toHaveLength(2);
+    view.selectTreeEdge(4);
+    expect(handles()).toHaveLength(2);
+    expect((handles()[1] as SVGElement).dataset.tree).toBe("4");
+
+    // Drag the tree edge's child end (node 4) to the right of the node: anchored on its right side.
+    const box = view.getNodeBox(4)!;
+    const target = handles()[1];
+    pointer(target, "pointerdown", 0, 0);
+    pointer(window, "pointermove", 3, 0);
+    expect(view.isDragging()).toBe(true);
+    const x = box.client.x + box.client.width * 2;
+    const y = box.client.y + box.client.height / 2;
+    pointer(window, "pointermove", x, y);
+    pointer(window, "pointerup", x, y);
+    expect(view.isDragging()).toBe(false);
+    await view.whenSaved();
+    expect(view.getNode(4)!.parent_edge).toEqual({ target_anchor: { x: 1, y: 0 } });
+    expect(view.getSelectedTreeEdges()).toEqual([4]);
+
+    // Escape cancels; a double-click on a handle removes the anchor.
+    pointer(handles()[1], "pointerdown", 0, 0);
+    pointer(window, "pointermove", 50, 50);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    pointer(window, "pointerup", 50, 50);
+    expect(view.getNode(4)!.parent_edge).toEqual({ target_anchor: { x: 1, y: 0 } });
+    handles()[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await view.whenSaved();
+    expect(view.getNode(4)!.parent_edge).toBeUndefined();
+
+    await expect(view.updateView({ layout: "network" })).rejects.toThrow(/own call/);
   });
 
   it("dragging a node in a hierarchy stores an offset that carries its subtree", () => {

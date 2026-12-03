@@ -5,8 +5,13 @@
  * data and edited by users safely.
  */
 
-/** Escapes text for use in HTML that a template returns. */
-export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/**
+ * Escapes text for use in HTML that a template returns. Other values are turned into text first;
+ * `null` and `undefined` (a missing attribute) give "", so a function template doesn't fail on a
+ * node that lacks a field.
+ */
+export const escapeHtml = (text: string | number | boolean | null | undefined): string =>
+  (text === null || text === undefined ? "" : String(text)).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 type Part = string | { path: string } | { section: string; parts: Part[] };
 

@@ -16,13 +16,17 @@ export interface NodeDrag {
 export interface DragHost {
   nodeAt(target: EventTarget | null): Id | null;
   edgeAt(target: EventTarget | null): Id | null;
+  /** A tree edge under the target, by its child node's id. */
+  treeEdgeAt(target: EventTarget | null): Id | null;
   /** Presses on these never drag or select (controls, links, form fields, menus). */
   isControl(target: EventTarget | null): boolean;
   beginNodeDrag(id: Id, event: PointerEvent): NodeDrag | null;
   panBy(dx: number, dy: number): void;
-  click(kind: "node" | "edge" | "background", id: Id | null, event: PointerEvent): void;
+  click(kind: ClickKind, id: Id | null, event: PointerEvent): void;
   draggingChanged(dragging: boolean, kind: "node" | "pan", id: Id | null, dropped: boolean): void;
 }
+
+export type ClickKind = "node" | "edge" | "tree_edge" | "background";
 
 const CONTROL = "button, a[href], input, select, textarea, label, [contenteditable], .grv-control, .grv-popup";
 
@@ -30,7 +34,7 @@ export const isControlTarget = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest(CONTROL) !== null;
 
 export class DragController {
-  private press: { x: number; y: number; id: number; node: Id | null; edge: Id | null; event: PointerEvent } | null = null;
+  private press: { x: number; y: number; id: number; node: Id | null; edge: Id | null; tree: Id | null; event: PointerEvent } | null = null;
   private active: { kind: "node"; drag: NodeDrag | null; node: Id } | { kind: "pan"; lastX: number; lastY: number } | null = null;
   private readonly cleanup: (() => void)[] = [];
 
@@ -58,7 +62,7 @@ export class DragController {
 
   private down(e: PointerEvent): void {
     if (e.button !== 0 || this.host.isControl(e.target)) return;
-    this.press = { x: e.clientX, y: e.clientY, id: e.pointerId, node: this.host.nodeAt(e.target), edge: this.host.edgeAt(e.target), event: e };
+    this.press = { x: e.clientX, y: e.clientY, id: e.pointerId, node: this.host.nodeAt(e.target), edge: this.host.edgeAt(e.target), tree: this.host.treeEdgeAt(e.target), event: e };
   }
 
   private moveTo(e: PointerEvent): void {
@@ -99,6 +103,7 @@ export class DragController {
     if (!active) {
       if (press.node !== null) this.host.click("node", press.node, e);
       else if (press.edge !== null) this.host.click("edge", press.edge, e);
+      else if (press.tree !== null) this.host.click("tree_edge", press.tree, e);
       else this.host.click("background", null, e);
       return;
     }

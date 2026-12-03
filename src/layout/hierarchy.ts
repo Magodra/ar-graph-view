@@ -10,12 +10,22 @@
  */
 import type { Arrangement, Direction, Id, Point } from "../types";
 import { axis, type Item, type Placed } from "./item";
-import { levelOptions, type Layout } from "./options";
+import { levelOptions, type Layout, type LevelOptions } from "./options";
 
 export interface TreeInfo {
   arrangement: Arrangement;
   direction: Direction;
   indent: number;
+  levelGap?: number;
+  /** Children placed as assistants, beside the line down from the parent. */
+  assistants?: Set<Id>;
+  /**
+   * For a row: where the bus runs, as the distance along the levels from the parent's frame
+   * center, so it stays put when single children are moved.
+   */
+  bus?: number;
+  /** The closest the bus may come to the parent (same measure): a quarter level gap past its box, labels included. */
+  busMin?: number;
 }
 
 export interface HierarchyResult extends Placed {
@@ -39,18 +49,61 @@ export function layoutHierarchy(items: Map<Id, Item>, roots: Id[], layout: Layou
     const it = items.get(id)!;
     const { W, H } = ax.size(it.width, it.height);
     // The frame center's cross offset inside the box.
-    const ac = layout.direction === "down" || layout.direction === "up" ? it.ax : it.ay;
-    return { it, W, H, ac };
+    const vertical = layout.direction === "down" || layout.direction === "up";
+    const ac = vertical ? it.ax : it.ay;
+    // The frame center's main offset inside the box (from the side facing the parent).
+    const a = vertical ? it.ay : it.ax;
+    const am = layout.direction === "up" || layout.direction === "left" ? H - a : a;
+    return { it, W, H, ac, am };
   };
 
   const sub = (id: Id, depth: number): Sub => {
-    const { it, W, H, ac } = logical(id);
+    const { it, W, H, ac, am } = logical(id);
     const kids = it.children.filter((k) => items.has(k));
     if (!kids.length) return { W, H, nodes: [{ id, c: 0, m: 0 }], rootC: 0 };
     const o = levelOptions(layout, depth);
-    const allLeaves = kids.every((k) => !items.get(k)!.children.some((g) => items.has(g)));
+    const assistants = kids.filter((k) => items.get(k)!.assistant);
+    const regular = kids.filter((k) => !items.get(k)!.assistant);
+    const allLeaves = regular.every((k) => !items.get(k)!.children.some((g) => items.has(g)));
     const arrangement = it.arrange ?? (allLeaves ? o.leaves : o.children);
-    info.set(id, { arrangement, direction: layout.direction, indent: o.indent });
+    const treeInfo: TreeInfo = { arrangement, direction: layout.direction, indent: o.indent, levelGap: o.levelGap };
+    if (assistants.length) treeInfo.assistants = new Set(assistants);
+    info.set(id, treeInfo);
+    if (!assistants.length) {
+      // A row's bus: halfway between the parent's box and the children's boxes.
+      if (arrangement === "row" && regular.length) Object.assign(treeInfo, { bus: H + o.levelGap / 2 - am, busMin: H + o.levelGap / 4 - am });
+      return arrange(id, W, H, ac, regular, depth, arrangement, o);
+    }
+
+    // Assistants: hanging from a line down from the parent's frame center, in a band between
+    // the parent and its other children, `indent` from the line. They alternate left and right,
+    // or all go right of it when the other children are a column (whose line runs on the left).
+    const aSubs = assistants.map((k) => sub(k, depth + 1));
+    const perRow = arrangement === "column" ? 1 : 2;
+    const left = (i: number) => perRow === 2 && i % 2 === 0;
+    const rows: number[] = [];
+    for (let i = 0; i < aSubs.length; i += perRow) rows.push(Math.max(...aSubs.slice(i, i + perRow).map((s) => s.H)));
+    const band = o.levelGap / 2 + rows.reduce((a, b) => a + b, 0) + o.siblingGap * (rows.length - 1);
+    if (arrangement === "row" && regular.length) Object.assign(treeInfo, { bus: H + band + o.levelGap / 2 - am, busMin: H + o.levelGap / 4 - am });
+    const base: Sub = regular.length ? arrange(id, W, H + band, ac, regular, depth, arrangement, o) : { W, H: H + band, nodes: [{ id, c: 0, m: 0 }], rootC: 0 };
+    const spine = base.rootC + ac;
+    const placed: { s: Sub; c: number; m: number }[] = [];
+    let m = H + o.levelGap / 2;
+    rows.forEach((rowH, r) => {
+      aSubs.slice(r * perRow, r * perRow + perRow).forEach((s, k) => {
+        placed.push({ s, c: left(r * perRow + k) ? spine - o.indent - s.W : spine + o.indent, m });
+      });
+      m += rowH + o.siblingGap;
+    });
+    const shift = Math.max(0, ...placed.map((p) => -p.c));
+    const nodes = base.nodes.map((n) => ({ ...n, c: n.c + shift }));
+    for (const p of placed) for (const n of p.s.nodes) nodes.push({ id: n.id, c: n.c + p.c + shift, m: n.m + p.m });
+    const width = Math.max(base.W + shift, ...placed.map((p) => p.c + p.s.W + shift));
+    return { W: width, H: base.H, nodes, rootC: base.rootC + shift };
+  };
+
+  /** Lays out a parent (logical size W × H, frame center at `ac`) over its children, arranged. */
+  const arrange = (id: Id, W: number, H: number, ac: number, kids: Id[], depth: number, arrangement: Arrangement, o: LevelOptions): Sub => {
     const subs = kids.map((k) => sub(k, depth + 1));
     const nodes: Sub["nodes"] = [];
     const add = (s: Sub, c: number, m: number) => {

@@ -103,6 +103,28 @@ describe("built-in menu", () => {
     expect(top).toEqual(["1.1", "n1", "1.2"]);
   });
 
+  it("new nodes start with view.node_defaults; new_node's data and the menu's text go over them", async () => {
+    const view = makeView({ controls: true });
+    const d = wbs();
+    d.view = { ...d.view, node_defaults: { owner: "Ana", cost: 0, text: "Unnamed" } };
+    view.parse(d);
+    view.openMenu({ node_id: "1.2" });
+    choose(view, "add_child");
+    await flush();
+    expect(view.getNode("n1")).toEqual({ id: "n1", parent: "1.2", owner: "Ana", cost: 0, text: "New node" });
+    // With new_node, its result goes over the defaults.
+    const other = makeView({ controls: true, new_node: (c) => ({ id: "x", owner: String(c.parent?.id) }) });
+    other.parse(d);
+    other.openMenu({ node_id: "1.2" });
+    choose(other, "add_child");
+    await flush();
+    expect(other.getNode("x")).toEqual({ id: "x", parent: "1.2", owner: "1.2", cost: 0, text: "Unnamed" });
+    // Changed with updateView; id and parent can't be defaults.
+    await view.updateView({ node_defaults: { owner: "Lee" } });
+    expect(view.getView().node_defaults).toEqual({ owner: "Lee" });
+    await expect(view.updateView({ node_defaults: { id: 1 } })).rejects.toThrow(/can't set "id"/);
+  });
+
   it("Escape in the editor cancels", async () => {
     const view = makeView({ controls: true });
     view.parse(wbs());

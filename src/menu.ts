@@ -3,6 +3,7 @@
  * keyboard commands. Everything goes through public `GraphView` methods, so
  * it fires the usual events and is saved like any other change.
  */
+import type { ClickKind } from "./drag";
 import { DEFAULT_LAYER, TREE_LAYER, uniqueId } from "./model";
 import { PRESETS } from "./layout/options";
 import type { EdgeData, Id, NodeData, Point, ViewSettingsData } from "./types";
@@ -344,7 +345,9 @@ export class Menu {
     try {
       const given = view.options.new_node ? await view.options.new_node(context) : undefined;
       if (given === null) return;
-      let data: NodeData = given ?? { id: uniqueId(model.data), text: this.texts.new_node };
+      // The view's node_defaults, then new_node's data (or the menu's text) over them.
+      const defaults = structuredClone(model.data.view?.node_defaults ?? {});
+      let data: NodeData = { ...defaults, ...(given ?? { id: uniqueId(model.data), text: this.texts.new_node }) };
       if (data.id === undefined || data.id === null) data = { ...data, id: uniqueId(view.current.model!.data) };
       if (context.position && !data.position) data = { ...data, position: context.position };
       if (parent?.collapsed) await view.expand(parent.id);
@@ -455,7 +458,7 @@ export class Menu {
   }
 
   /** Clicks while linking: a node completes the link, anything else cancels. True when handled. */
-  handleClick(kind: "node" | "edge" | "background", id: Id | null): boolean {
+  handleClick(kind: ClickKind, id: Id | null): boolean {
     const link = this.linking;
     if (!link) return false;
     this.stopLink();

@@ -21,6 +21,13 @@ describe("templates", () => {
     expect(fillTemplate("{{#a}}[{{#b}}{{b}}{{/b}}]{{/a}}", { a: true, b: "x" })).toBe("[x]");
   });
 
+  it("escapeHtml turns other values into text; null and undefined give an empty string", () => {
+    expect(escapeHtml(undefined)).toBe("");
+    expect(escapeHtml(null)).toBe("");
+    expect(escapeHtml(42)).toBe("42");
+    expect(escapeHtml("<a>")).toBe("&#60;a&#62;");
+  });
+
   it("rejects unbalanced sections", () => {
     expect(() => compileTemplate("{{#a}}x")).toThrow(/isn't closed/);
     expect(() => compileTemplate("{{/a}}")).toThrow(/doesn't match/);

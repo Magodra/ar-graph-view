@@ -3,14 +3,14 @@
  * and edges. The view calls `buildNodes` (write the DOM, then measure),
  * then the layout, then `place` and `drawEdges`.
  */
-import { boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
+import { anchoredRoute, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
 import type { GraphLayout, NodeSize } from "./layout/index";
 import { commonBlock, layerShown } from "./layers";
 import { TREE_LAYER, type GraphModel } from "./model";
 import { ResolvedShape, frameSize, type ShapeRegistry } from "./shapes";
 import { NODE_PROPS, dashArray, edgeStyleVars, mergeStyles, nodeStyleVars, styleParts } from "./styles";
 import { escapeHtml, fillTemplate } from "./template";
-import { LABEL_POSITIONS, type ArrowKind, type EdgeData, type Id, type LabelPosition, type NodeData, type Routing, type StyleProps } from "./types";
+import { LABEL_POSITIONS, type Anchor, type ArrowKind, type EdgeData, type Id, type LabelPosition, type NodeData, type Point, type Routing, type StyleProps } from "./types";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -64,6 +64,10 @@ export interface RenderContext {
   measurer: Measurer;
   selectedNodes: Set<Id>;
   selectedEdges: Set<Id>;
+  /** Selected tree edges, by their child node's id. */
+  selectedTreeEdges: Set<Id>;
+  /** Draw handles on the ends of selected edges (`view.edge_handles`). */
+  edgeHandles: boolean;
   collapsible: boolean;
   /** Draw the node menu buttons. */
   menu: boolean;
@@ -91,6 +95,13 @@ export interface EdgeView {
   el: SVGGElement;
   label?: HTMLElement;
   route: Route;
+  /** The resolved style (named, inline and layer styles merged) and the routing it was drawn with. */
+  style: StyleProps;
+  routing: Routing;
+  /** Drawn to a visible ancestor because an end is collapsed away. */
+  collapsed: boolean;
+  /** Where the path starts and ends (on the outlines, before arrows). */
+  ends: [Point, Point];
 }
 
 /** Calls a template, logging failures (the caller falls back). */
@@ -142,8 +153,12 @@ export class Renderer {
   readonly edgesSvg: SVGSVGElement;
   readonly edgeLabels: HTMLElement;
   readonly nodesLayer: HTMLElement;
+  /** Handles on the ends of selected edges, above the nodes. */
+  readonly handlesSvg: SVGSVGElement;
   nodes = new Map<Id, NodeView>();
   edges: EdgeView[] = [];
+  /** While an edge end is dragged: the anchors to draw that edge with instead of its own. */
+  preview: { id: Id | null; child?: Id; source_anchor?: Anchor | null; target_anchor?: Anchor | null } | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -158,7 +173,9 @@ export class Renderer {
     this.edgesSvg.classList.add("grv-edges");
     this.edgeLabels = div("grv-edge-labels");
     this.nodesLayer = div("grv-nodes");
-    this.viewport.append(this.edgesSvg, this.edgeLabels, this.nodesLayer);
+    this.handlesSvg = document.createElementNS(SVG, "svg");
+    this.handlesSvg.classList.add("grv-handles");
+    this.viewport.append(this.edgesSvg, this.edgeLabels, this.nodesLayer, this.handlesSvg);
     this.stage.append(this.viewport);
     root.append(this.title, this.stage);
   }
@@ -306,6 +323,36 @@ export class Renderer {
     return sizes;
   }
 
+  /** Draws a handle on both ends of each selected edge (when `on`), for dragging the ends around their nodes. */
+  drawHandles(selected: (e: EdgeView) => boolean, on: boolean): void {
+    this.handlesSvg.replaceChildren();
+    if (!on) return;
+    for (const e of this.edges) {
+      if (e.collapsed || !selected(e)) continue;
+      e.ends.forEach((p, i) => {
+        const c = document.createElementNS(SVG, "circle");
+        c.classList.add("grv-edge-handle", "grv-control");
+        c.setAttribute("cx", String(round(p.x)));
+        c.setAttribute("cy", String(round(p.y)));
+        c.setAttribute("r", "5");
+        c.dataset.end = i === 0 ? "source" : "target";
+        if (e.id !== null) {
+          c.dataset.id = String(e.id);
+          c.dataset.idType = typeof e.id;
+        } else {
+          c.dataset.tree = String(e.child);
+          c.dataset.treeType = typeof e.child;
+        }
+        this.handlesSvg.append(c);
+      });
+    }
+  }
+
+  /** Draws selected edges last, so edges sharing a segment (a tree's bus or spine) don't hide them. */
+  raiseSelected(): void {
+    for (const e of this.edges) if (e.el.classList.contains("grv-edge--selected")) this.edgesSvg.append(e.el);
+  }
+
   /** The node's shape: from its style, else from CSS (`--grv-shape`), else a rectangle. */
   private resolveShape(ctx: RenderContext, el: HTMLElement, style: StyleProps): ResolvedShape {
     let name = typeof style.shape === "string" ? style.shape : ctx.measurer.cssVar(el, "--grv-shape") || "rect";
@@ -390,8 +437,20 @@ export class Renderer {
       const bow = group.length > 1 ? (index - (group.length - 1) / 2) * 28 * sign : 0;
       const info = p.id === null ? layout.treeInfo.get(p.from) : undefined;
       const routing = (p.style.routing as Routing | undefined) ?? (info ? info.routing : "straight");
-      let r: Route = info && routing === "orthogonal" && p.id === null ? treeRoute(a, b, info) : route(a, b, routing, bow);
-      if (info && routing === "orthogonal" && p.id === null && a.shape.name !== "rect") {
+      // Anchored ends (stored, or being dragged); not on an edge redrawn to a collapsed ancestor.
+      const own = p.id === null ? (p.item as NodeData).parent_edge : (p.item as EdgeData);
+      const pv = this.preview && (p.id !== null ? this.preview.id === p.id : this.preview.id === null && this.preview.child === p.child) ? this.preview : null;
+      const pick = (key: "source_anchor" | "target_anchor"): Anchor | undefined =>
+        p.collapsed ? undefined : pv && key in pv ? (pv[key] ?? undefined) : own?.[key];
+      const sourceAnchor = pick("source_anchor");
+      const targetAnchor = pick("target_anchor");
+      const anchored = sourceAnchor !== undefined || targetAnchor !== undefined;
+      let r: Route = anchored
+        ? anchoredRoute(a, b, routing, sourceAnchor, targetAnchor)
+        : info && routing === "orthogonal" && p.id === null
+          ? treeRoute(a, b, info, !!info.assistants?.has(p.to))
+          : route(a, b, routing, bow);
+      if (!anchored && info && routing === "orthogonal" && p.id === null && a.shape.name !== "rect") {
         // The bus starts on the parent's outline, not its bounding box.
         r = clipStart(r, a);
       }
@@ -409,6 +468,8 @@ export class Renderer {
       if (p.id === null) {
         g.classList.add("grv-edge--tree");
         g.dataset.tree = String(p.child);
+        g.dataset.treeType = typeof p.child;
+        if (ctx.selectedTreeEdges.has(p.child!)) g.classList.add("grv-edge--selected");
       } else {
         g.dataset.id = String(p.id);
         g.dataset.idType = typeof p.id;
@@ -437,7 +498,7 @@ export class Renderer {
         }
       }
       this.edgesSvg.append(g);
-      const view: EdgeView = { id: p.id, child: p.child, from: p.from, to: p.to, layer: p.layer, el: g, route: r };
+      const view: EdgeView = { id: p.id, child: p.child, from: p.from, to: p.to, layer: p.layer, el: g, route: r, style: p.style, routing, collapsed: p.collapsed, ends: [start.tip, end.tip] };
       if (p.text) {
         const label = div("grv-edge-label");
         label.innerHTML = safe(() => fillTemplate(p.text!, p.item), "edge label") ?? escapeHtml(p.text);
@@ -447,12 +508,18 @@ export class Renderer {
           label.dataset.id = String(p.id);
           label.dataset.idType = typeof p.id;
           if (ctx.selectedEdges.has(p.id)) label.classList.add("grv-edge-label--selected");
+        } else {
+          label.dataset.tree = String(p.child);
+          label.dataset.treeType = typeof p.child;
+          if (ctx.selectedTreeEdges.has(p.child!)) label.classList.add("grv-edge-label--selected");
         }
         this.edgeLabels.append(label);
         view.label = label;
       }
       this.edges.push(view);
     }
+    this.raiseSelected();
+    this.drawHandles((e) => (e.id !== null ? ctx.selectedEdges.has(e.id) : e.child !== undefined && ctx.selectedTreeEdges.has(e.child)), ctx.edgeHandles);
   }
 }
 

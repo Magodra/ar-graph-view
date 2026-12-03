@@ -60,6 +60,7 @@ const EVENT_PROPS = {
   edge_updated: "onEdgeUpdated",
   edge_removed: "onEdgeRemoved",
   layer_changed: "onLayerChanged",
+  view_updated: "onViewUpdated",
   layout_changed: "onLayoutChanged",
   layout_reset: "onLayoutReset",
   layout_frozen: "onLayoutFrozen",
@@ -69,7 +70,7 @@ const EVENT_PROPS = {
   save_failed: "onSaveFailed",
 } as const satisfies { [K in keyof GraphEvents]: `on${Pascal<K>}` };
 
-const HANDLER_PROPS = ["onNodeClick", "onNodeDblClick", "onEdgeClick", "onBackgroundClick", "onNodeSelected", "onEdgeSelected"] as const satisfies readonly (keyof GraphHandlers)[];
+const HANDLER_PROPS = ["onNodeClick", "onNodeDblClick", "onEdgeClick", "onBackgroundClick", "onNodeSelected", "onEdgeSelected", "onTreeEdgeClick", "onTreeEdgeSelected"] as const satisfies readonly (keyof GraphHandlers)[];
 
 export const Graph = forwardRef<GraphView | null, GraphProps>(function Graph(props, ref) {
   const { data, viewId, apiUrl, fetch: fetchImpl, controls = false, templates, wheel, className, style } = props;

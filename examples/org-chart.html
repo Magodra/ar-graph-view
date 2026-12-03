@@ -32,7 +32,7 @@
         <button id="expand">Expand all</button>
         <span id="status"></span>
     </p>
-    <p>Select a person, then choose how their direct reports are placed. <b>Default</b> uses the chart's layout; the others call <code>setLayout(arrangement, id, { children: true })</code>, which applies to the node's own children only (stored as its <code>arrange</code>): <b>Standard</b> side by side, <b>Both</b> on both sides of a line down from the person, <b>Left hanging</b> and <b>Right hanging</b> on one side of it.</p>
+    <p>Select a person, then choose how their direct reports are placed. <b>Default</b> uses the chart's layout; the others call <code>setLayout(arrangement, id, { children: true })</code>, which applies to the node's own children only (stored as its <code>arrange</code>): <b>Standard</b> side by side, <b>Both</b> on both sides of a line down from the person, <b>Left hanging</b> and <b>Right hanging</b> on one side of it. <b>Assistant</b> makes the selected person an assistant of their manager (<code>assistant: true</code>): placed beside the line down from the manager, above the other reports. The CEO and the CTO have one each.</p>
     <p class="controls" id="arrange">
         <span>Direct reports:</span>
         <button data-arrange="" disabled>Default</button>
@@ -40,21 +40,72 @@
         <button data-arrange="both" disabled>Both</button>
         <button data-arrange="left" disabled>Left hanging</button>
         <button data-arrange="right" disabled>Right hanging</button>
+        <span>Selected person:</span>
+        <button id="assistant" disabled aria-pressed="false">Assistant</button>
+    </p>
+    <p>Select a person to edit their title, team, position and score below (<b>Position</b> sets the node's style: <code>vacant</code>, the default <code>person</code>, or <code>executive</code>); the changes are saved with <code>updateNode</code> as you type or drag. New people (⋯ on a node, <b>Add child</b> or <b>Add sibling</b>) start with the view's <code>node_defaults</code>, and the page's <code>new_node</code> gives them their manager's team. <b>Use as defaults</b> stores the selected person's title and score as the defaults for new people (<code>updateView({ node_defaults })</code>).</p>
+    <p class="controls" id="person">
+        <label>Title <input type="text" id="person_title" size="24" disabled></label>
+        <label>Team
+            <select id="person_team" disabled>
+                <option value="exec">Executive</option>
+                <option value="tech">Technology</option>
+                <option value="sales">Sales</option>
+                <option value="ops">Operations</option>
+            </select>
+        </label>
+        <label>Position
+            <select id="person_position" disabled>
+                <option value="vacant">Vacant</option>
+                <option value="person">Person</option>
+                <option value="executive">Executive</option>
+            </select>
+        </label>
+        <label>Score <input type="range" id="person_score" min="0" max="100" step="1" disabled> <output id="person_score_value"></output></label>
+        <button id="person_defaults" disabled>Use as defaults</button>
+    </p>
+    <p>Click a connection to select it (Ctrl+Click for more), then set how it runs (<b>Connection</b>: the style property <code>routing</code>) and how its line is drawn (<b>Line style</b>: <code>dash</code>, named as in CSS <code>border-style</code>). The menus show the selected connections as drawn (<code>getTreeEdgeStyle</code>, <code>getEdgeStyle</code>); <b>Reset</b> removes what was set here. With <b>Drag connection ends</b> on (<code>view.edge_handles</code>), a selected connection shows a small circle at each end: drag it around the node to choose where the connection attaches (stored as <code>source_anchor</code> / <code>target_anchor</code>), double-click it to let that end face the other node again, Escape cancels. A reporting line is a tree edge, selected by the report's id (<code>getSelectedTreeEdges</code>), and its style is stored on the report as <code>parent_edge.style</code>; the dotted-line report is an extra edge (<code>getSelectedEdges</code>, <code>updateEdge</code>).</p>
+    <p class="controls">
+        <label>Connection
+            <select id="edge_routing" disabled>
+                <option value="straight">Straight</option>
+                <option value="orthogonal">Elbow</option>
+                <option value="curved">Curved</option>
+            </select>
+        </label>
+        <label>Line style
+            <select id="edge_dash" disabled>
+                <option value="solid">Solid</option>
+                <option value="dotted">Dotted</option>
+                <option value="dashed">Dashed</option>
+            </select>
+        </label>
+        <button id="edge_reset" disabled>Reset</button>
+        <label><input type="checkbox" id="edge_handles" checked> Drag connection ends</label>
+        <span id="edge_status"></span>
     </p>
     <div id="graph_here" style="height: 640px;"></div>
     <script>
-        graph.init("graph_here", { controls: true });
+        graph.init("graph_here", {
+            controls: true,
+            // New people join their manager's team; their other fields come from view.node_defaults.
+            new_node: (context) => ({ text: "New person", team: context.parent?.team ?? "exec" })
+        });
 
-        const initials = (name) => name.split(" ").map((w) => w[0]).join("").slice(0, 2);
+        const initials = (name = "") => name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
         const teamColors = { exec: "#0969da", tech: "#8250df", sales: "#bf3989", ops: "#1a7f37" };
+
+        // A position is the node's style: "vacant", "executive", or none (the view's node_style, "person").
+        const positionOf = (node) => (node.style === "vacant" || node.style === "executive" ? node.style : "person");
 
         // A function body template: returns a DOM node. Escape data with escapeHtml if you build HTML strings.
         graph.templates.bodies.person = (node) => {
+            const vacant = positionOf(node) === "vacant";
             const el = document.createElement("div");
             el.className = "person";
             el.style.setProperty("--team-color", teamColors[node.team] ?? "#57606a");
-            el.innerHTML = `<div class="avatar">${graph.escapeHtml(node.vacant ? "?" : initials(node.text))}</div>` +
-                `<div><div class="name">${graph.escapeHtml(node.vacant ? "Open position" : node.text)}</div>` +
+            el.innerHTML = `<div class="avatar">${graph.escapeHtml(vacant ? "?" : initials(node.text))}</div>` +
+                `<div><div class="name">${graph.escapeHtml(vacant ? "Open position" : node.text)}</div>` +
                 `<div class="title">${graph.escapeHtml(node.title)}</div></div>`;
             return el;
         };
@@ -68,7 +119,10 @@
                 template: "person",
                 node_style: "person",
                 labels: { top_left: "#{{employee_id}}", bottom_right: "{{score}}" },
-                reparent: true
+                reparent: true,
+                edge_handles: true,
+                // What every person added with the menu starts with.
+                node_defaults: { title: "New position", employee_id: "new", score: 50 }
             },
             styles: {
                 nodes: {
@@ -86,10 +140,12 @@
                 { id: "cto", parent: "ceo", text: "Ola Dahl", title: "Chief Technology Officer", team: "tech", employee_id: "0007", score: 84, style: "executive" },
                 { id: "cso", parent: "ceo", text: "Rita Lund", title: "Chief Sales Officer", team: "sales", employee_id: "0012", score: 77, style: "executive" },
                 { id: "coo", parent: "ceo", text: "Per Moe", title: "Chief Operating Officer", team: "ops", employee_id: "0015", score: 88, style: "executive" },
+                { id: "ea", parent: "ceo", text: "Mia Holm", title: "Executive Assistant", team: "exec", employee_id: "0004", score: 87, assistant: true },
+                { id: "ta", parent: "cto", text: "Leo Brun", title: "Technical Assistant", team: "tech", employee_id: "0109", score: 74, assistant: true },
                 { id: "dev", parent: "cto", text: "Eva Strand", title: "Head of Development", team: "tech", employee_id: "0103", score: 82 },
                 { id: "dev1", parent: "dev", text: "Ali Noor", title: "Senior Developer", team: "tech", employee_id: "0141", score: 93 },
                 { id: "dev2", parent: "dev", text: "Ben Fox", title: "Developer", team: "tech", employee_id: "0152", score: 58 },
-                { id: "dev3", parent: "dev", title: "Developer", team: "tech", employee_id: "—", vacant: true, style: "vacant" },
+                { id: "dev3", parent: "dev", title: "Developer", team: "tech", employee_id: "—", style: "vacant" },
                 { id: "ux", parent: "cto", text: "Lin Park", title: "UX Lead", team: "tech", employee_id: "0118", score: 79 },
                 { id: "ux1", parent: "ux", text: "Tom Hart", title: "Designer", team: "tech", employee_id: "0160", score: 71 },
                 { id: "s1", parent: "cso", text: "Nina Roy", title: "Key Account Manager", team: "sales", employee_id: "0201", score: 86 },
@@ -103,18 +159,19 @@
             ]
         });
 
-        document.getElementById("reparent").addEventListener("change", (e) => {
-            const next = graph.serialize();
-            next.view.reparent = e.target.checked;
-            graph.parse(next);
-        });
+        // View settings change with updateView, without serialize and parse.
+        document.getElementById("reparent").addEventListener("change", (e) => void graph.updateView({ reparent: e.target.checked }));
+        document.getElementById("edge_handles").addEventListener("change", (e) => void graph.updateView({ edge_handles: e.target.checked }));
         document.getElementById("collapse").addEventListener("click", () => void graph.collapseToDepth(2));
         document.getElementById("expand").addEventListener("click", () => void graph.expandAll());
         // The arrangement buttons act on the one selected node; the pressed one shows its current arrange.
-        const arrangeButtons = [...document.querySelectorAll("#arrange button")];
+        const arrangeButtons = [...document.querySelectorAll("#arrange button[data-arrange]")];
         let selected = null;
+        const assistantButton = document.getElementById("assistant");
         const showArrange = () => {
             const node = selected === null ? null : graph.getNode(selected);
+            assistantButton.disabled = !node || node.parent === undefined;
+            assistantButton.setAttribute("aria-pressed", String(!!node?.assistant));
             for (const button of arrangeButtons) {
                 button.disabled = !node;
                 button.setAttribute("aria-pressed", String(!!node && (node.arrange ?? "") === button.dataset.arrange));
@@ -131,6 +188,122 @@
                 showArrange();
             });
         }
+
+        assistantButton.addEventListener("click", () => {
+            if (selected === null) return;
+            void graph.updateNode(selected, { assistant: graph.getNode(selected).assistant ? null : true });
+            showArrange();
+        });
+
+        // Connection and line style of every selected connection: tree edges (reporting lines) and extra edges.
+        const routingSelect = document.getElementById("edge_routing");
+        const dashSelect = document.getElementById("edge_dash");
+        const resetButton = document.getElementById("edge_reset");
+        const selectedConnections = () => [
+            ...graph.getSelectedTreeEdges().map((id) => ({ tree: id })),
+            ...graph.getSelectedEdges().map((id) => ({ edge: id }))
+        ];
+        const drawnStyle = (c) => ("tree" in c ? graph.getTreeEdgeStyle(c.tree) : graph.getEdgeStyle(c.edge));
+        // A connection's own style reference: the report's parent_edge.style, or the edge's style.
+        const ownStyle = (c) => ("tree" in c ? graph.getNode(c.tree)?.parent_edge?.style : graph.getEdge(c.edge)?.style);
+        const saveStyle = (c, style) => {
+            if ("tree" in c) {
+                const { style: _old, ...rest } = graph.getNode(c.tree).parent_edge ?? {};
+                const parentEdge = style === null ? rest : { ...rest, style };
+                return graph.updateNode(c.tree, { parent_edge: Object.keys(parentEdge).length ? parentEdge : null });
+            }
+            return graph.updateEdge(c.edge, { style });
+        };
+        // The style as a list of parts: named styles (strings) and inline objects.
+        const parts = (style) => (style === undefined || style === null ? [] : Array.isArray(style) ? [...style] : [style]);
+        const fromParts = (list) => (list.length === 0 ? null : list.length === 1 ? list[0] : list);
+
+        // Sets one property in the connection's inline style (after its named styles, so it wins).
+        const setProperty = (c, key, value) => {
+            const style = ownStyle(c);
+            const list = parts(style);
+            const last = list[list.length - 1];
+            if (last && typeof last === "object") list[list.length - 1] = { ...last, [key]: value };
+            else list.push({ [key]: value });
+            return saveStyle(c, fromParts(list));
+        };
+        // Removes the inline parts, keeping named styles (the dotted-line report stays "dotted").
+        const resetStyle = (c) => {
+            const style = ownStyle(c);
+            return saveStyle(c, fromParts(parts(style).filter((p) => typeof p === "string")));
+        };
+
+        // Shows one value when all selected connections agree, nothing chosen when they differ.
+        const showValue = (select, values) => {
+            const set = new Set(values);
+            if (set.size === 1) select.value = [...set][0];
+            else select.selectedIndex = -1;
+        };
+        const showEdgeStyle = () => {
+            const list = selectedConnections();
+            const drawn = list.map(drawnStyle).filter(Boolean);
+            routingSelect.disabled = dashSelect.disabled = resetButton.disabled = list.length === 0;
+            showValue(routingSelect, drawn.map((d) => d.routing));
+            // Dash arrays other than the three names show as nothing chosen.
+            showValue(dashSelect, drawn.map((d) => d.dash));
+            document.getElementById("edge_status").textContent =
+                list.length ? `${list.length} connection${list.length > 1 ? "s" : ""} selected` : "";
+        };
+        graph.attachEvent("onTreeEdgeSelected", showEdgeStyle);
+        graph.attachEvent("onEdgeSelected", showEdgeStyle);
+        graph.attachEvent("onNodeSelected", showEdgeStyle);
+        const applyToSelected = (change) => {
+            for (const c of selectedConnections()) void change(c);
+            showEdgeStyle();
+        };
+        routingSelect.addEventListener("change", () => applyToSelected((c) => setProperty(c, "routing", routingSelect.value)));
+        dashSelect.addEventListener("change", () => applyToSelected((c) => setProperty(c, "dash", dashSelect.value)));
+        resetButton.addEventListener("click", () => applyToSelected(resetStyle));
+
+        // The person editor: title, team and score of the one selected person.
+        const personTitle = document.getElementById("person_title");
+        const personTeam = document.getElementById("person_team");
+        const personPosition = document.getElementById("person_position");
+        const personScore = document.getElementById("person_score");
+        const personDefaults = document.getElementById("person_defaults");
+        let person = null;
+        const showPerson = () => {
+            const node = person === null ? null : graph.getNode(person);
+            for (const el of [personTitle, personTeam, personPosition, personScore, personDefaults]) el.disabled = !node;
+            personTitle.value = node?.title ?? "";
+            personTeam.value = node?.team ?? "";
+            if (!node?.team) personTeam.selectedIndex = -1;
+            personPosition.value = node ? positionOf(node) : "";
+            if (!node) personPosition.selectedIndex = -1;
+            personScore.value = node?.score ?? 50;
+            document.getElementById("person_score_value").textContent = node ? (node.score ?? "–") : "";
+        };
+        graph.attachEvent("onNodeSelected", (ids) => {
+            person = ids.length === 1 ? ids[0] : null;
+            showPerson();
+        });
+        // Renaming in the chart, undo of a failed save, and so on: keep the editor in step.
+        graph.on("node_updated", ({ node_id }) => {
+            if (node_id === person && document.activeElement !== personTitle) showPerson();
+        });
+        const setField = (field, value) => {
+            if (person !== null) void graph.updateNode(person, { [field]: value });
+        };
+        personTitle.addEventListener("input", () => setField("title", personTitle.value));
+        personTeam.addEventListener("change", () => setField("team", personTeam.value));
+        // "person" is the view's node_style, so it clears the node's own style.
+        personPosition.addEventListener("change", () =>
+            setField("style", personPosition.value === "person" ? null : personPosition.value));
+        personScore.addEventListener("input", () => {
+            setField("score", Number(personScore.value));
+            document.getElementById("person_score_value").textContent = personScore.value;
+        });
+        personDefaults.addEventListener("click", () => {
+            const node = person === null ? null : graph.getNode(person);
+            if (!node) return;
+            const defaults = { ...graph.getView().node_defaults, title: node.title ?? "", score: node.score ?? 50 };
+            void graph.updateView({ node_defaults: defaults });
+        });
 
         graph.on("node_reparented", ({ node_id, parent, old_parent }) => {
             document.getElementById("status").textContent = `${node_id} now reports to ${parent} (was ${old_parent}).`;

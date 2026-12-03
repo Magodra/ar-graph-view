@@ -28,9 +28,9 @@ export class GraphError extends Error {
 
 const invalid = (message: string) => new GraphError("invalid", message);
 
-export const KNOWN_NODE_FIELDS = new Set(["id", "text", "parent", "style", "template", "labels", "layout", "arrange", "collapsed", "offset", "position", "draggable", "parent_edge", "tooltip"]);
-export const KNOWN_EDGE_FIELDS = new Set(["id", "from", "to", "layer", "text", "style", "tooltip"]);
-const VIEW_FIELDS = new Set(["id", "name", "layout", "template", "labels", "node_style", "edge_style", "labels_in_layout", "collapsible", "reparent", "selection", "fit", "height", "zoom"]);
+export const KNOWN_NODE_FIELDS = new Set(["id", "text", "parent", "style", "template", "labels", "layout", "arrange", "assistant", "collapsed", "offset", "position", "draggable", "parent_edge", "tooltip"]);
+export const KNOWN_EDGE_FIELDS = new Set(["id", "from", "to", "layer", "text", "style", "tooltip", "source_anchor", "target_anchor"]);
+const VIEW_FIELDS = new Set(["id", "name", "layout", "template", "labels", "node_style", "edge_style", "labels_in_layout", "collapsible", "reparent", "selection", "fit", "edge_handles", "node_defaults", "height", "zoom"]);
 
 export const TREE_LAYER = "tree";
 export const DEFAULT_LAYER = "links";
@@ -44,6 +44,18 @@ export interface LinkLayer {
 }
 
 const isId = (v: unknown): v is Id => (typeof v === "string" && v !== "") || (typeof v === "number" && Number.isFinite(v));
+/** An anchor: finite x and y from -1 to 1, not both 0. */
+function checkAnchors(item: { source_anchor?: unknown; target_anchor?: unknown }, where: string): void {
+  for (const key of ["source_anchor", "target_anchor"] as const) {
+    const a = item[key] as { x?: unknown; y?: unknown } | undefined;
+    if (a === undefined) continue;
+    const ok =
+      a !== null && typeof a === "object" && typeof a.x === "number" && typeof a.y === "number" &&
+      Number.isFinite(a.x) && Number.isFinite(a.y) && Math.abs(a.x) <= 1 && Math.abs(a.y) <= 1 && (a.x !== 0 || a.y !== 0);
+    if (!ok) throw invalid(`${where}: ${key} must be { x, y } with numbers from -1 to 1, not both 0`);
+  }
+}
+
 const isPoint = (v: unknown): v is Point =>
   !!v && typeof v === "object" && typeof (v as Point).x === "number" && typeof (v as Point).y === "number" && Number.isFinite((v as Point).x) && Number.isFinite((v as Point).y);
 
@@ -91,7 +103,12 @@ export class GraphModel {
 
     // View settings.
     for (const key of Object.keys(view)) if (!VIEW_FIELDS.has(key)) throw invalid(`view: unknown setting "${key}"`);
-    for (const key of ["labels_in_layout", "collapsible", "reparent", "selection", "fit"] as const) {
+    if (view.node_defaults !== undefined) {
+      const d = view.node_defaults;
+      if (d === null || typeof d !== "object" || Array.isArray(d)) throw invalid("view: node_defaults must be an object");
+      for (const key of ["id", "parent"]) if (key in d) throw invalid(`view: node_defaults can't set "${key}"`);
+    }
+    for (const key of ["labels_in_layout", "collapsible", "reparent", "selection", "fit", "edge_handles"] as const) {
       if (view[key] !== undefined && typeof view[key] !== "boolean") throw invalid(`view.${key} must be true or false`);
     }
     if (view.name !== undefined && typeof view.name !== "string") throw invalid("view.name must be a string");
@@ -164,7 +181,7 @@ export class GraphModel {
       if (node.parent !== undefined && !this.byId.has(node.parent)) throw invalid(`${where}: unknown parent ${JSON.stringify(node.parent)}`);
       if (node.text !== undefined && typeof node.text !== "string") throw invalid(`${where}: text must be a string`);
       if (node.tooltip !== undefined && typeof node.tooltip !== "string") throw invalid(`${where}: tooltip must be a string`);
-      for (const key of ["collapsed", "draggable"] as const) {
+      for (const key of ["collapsed", "draggable", "assistant"] as const) {
         if (node[key] !== undefined && typeof node[key] !== "boolean") throw invalid(`${where}: ${key} must be true or false`);
       }
       for (const key of ["offset", "position"] as const) {
@@ -177,6 +194,7 @@ export class GraphModel {
       if (node.parent_edge !== undefined) {
         if (!node.parent_edge || typeof node.parent_edge !== "object") throw invalid(`${where}: parent_edge must be an object`);
         checkStyleRef(node.parent_edge.style, "edge", `${where}: parent_edge`);
+        checkAnchors(node.parent_edge, `${where}: parent_edge`);
       }
       if (node.layout !== undefined && node.layout !== null) {
         const layout = wrap(() => resolveLayout(node.layout, layouts, false, `${where}: layout`));
@@ -217,6 +235,7 @@ export class GraphModel {
       }
       if (edge.text !== undefined && typeof edge.text !== "string") throw invalid(`${where}: text must be a string`);
       checkStyleRef(edge.style, "edge", where);
+      checkAnchors(edge, where);
       this.edgeById.set(edge.id, edge);
     }
   }

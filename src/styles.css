@@ -86,15 +86,35 @@
   stroke-linecap: round;
 }
 
+/* Handles on the ends of selected edges (view.edge_handles), above the nodes. */
+.grv-handles {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.grv-edge-handle {
+  pointer-events: all;
+  fill: var(--grv-bg);
+  stroke: var(--grv-selected);
+  stroke-width: 2px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.grv-edge-handle:hover {
+  fill: var(--grv-selected);
+}
+
 .grv-edge-hit {
   fill: none;
   stroke: transparent;
   stroke-width: 12px;
   cursor: pointer;
-}
-
-.grv-edge--tree .grv-edge-hit {
-  cursor: inherit;
 }
 
 .grv-arrow {

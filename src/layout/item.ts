@@ -14,6 +14,8 @@ export interface Item {
   children: Id[];
   /** The arrangement of this item's children, overriding the layout's (hierarchy only). */
   arrange?: Arrangement;
+  /** Placed as an assistant of its parent (hierarchy only). */
+  assistant?: boolean;
   /** A stored position (frame center, block coordinates) that fixes the item (network, manual). */
   fixed?: Point;
 }
