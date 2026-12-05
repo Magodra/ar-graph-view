@@ -22,12 +22,19 @@
     <h1>Work breakdown structure</h1>
     <p>The <code>wbs</code> preset puts the project and its phases across and the work packages of each phase in a column below it. Each node's body comes from the string template <code>wbs</code> in the data; the WBS code is a label above the node at its left edge, and the cost a label below it at its right edge. Late packages get a red frame from a class template.</p>
     <p><b>Link layers.</b> The graph has three sets of links: the breakdown itself (the parent links, layer <code>tree</code>), <i>Dependencies</i> (red, dashed, shown in both layouts) and <i>Hand-offs</i> between the people doing the work (purple, shown only in the network). Switch to "Network" and the breakdown lines disappear; the packages are pulled together by dependencies and hand-offs instead. Turn layers on and off in the menu (☰, top left).</p>
-    <p><b>Editing.</b> The built-in menu is on: hover a node and click <b>⋯</b> (or right-click it) to add a child or a sibling, rename, link it to another node on a layer of your choice, or delete it. With a node selected: Tab adds a child, Enter a sibling, F2 renames, Delete removes. New nodes get the next WBS code from <code>new_node</code>.</p>
+    <p><b>Editing.</b> The built-in menu is on: hover a node and click <b>⋯</b> (or right-click it) to add a child or a sibling, rename, link it to another node on a layer of your choice, or delete it. With a node selected: Tab adds a child, Enter a sibling, F2 renames, Delete removes. New nodes get the next WBS code from <code>new_node</code>, the <code>wbs</code> body template, and the style of their level: a child of the project is a phase, a child of a phase or a work package is a work package.</p>
+    <p><b>What can be added</b> is up to the page. With <b>Children only</b> (the default) the breakdown grows only downwards: <code>templates.node_menu</code> disables <b>Add sibling before / after</b> and <code>templates.view_menu</code> disables <b>Add node</b> (a second project), and the keyboard follows the menu, so Enter does nothing. <b>Children and siblings</b> allows all of them.</p>
     <p class="controls">
         <label>Show as
             <select id="layout">
                 <option value="wbs">Breakdown (wbs)</option>
                 <option value="network">Network</option>
+            </select>
+        </label>
+        <label>Adding
+            <select id="adding">
+                <option value="children">Children only</option>
+                <option value="all">Children and siblings</option>
             </select>
         </label>
         <button id="depth1">Phases only</button>
@@ -43,19 +50,41 @@
             return parentCode ? `${parentCode}.${n}` : String(n);
         };
 
+        // What a new node starts as, by its depth: the project, its phases, and work packages below them.
+        const levels = [
+            { style: "project", text: "New project" },
+            { style: "phase", text: "New phase" },
+            { style: "package", text: "New work package", progress: 0 }
+        ];
+        const depthOf = (node) => {
+            let depth = 0;
+            for (let n = node; n?.parent != null; n = graph.getNode(n.parent)) depth++;
+            return depth;
+        };
+        const levelFor = (parent) => levels[Math.min(parent ? depthOf(parent) + 1 : 0, levels.length - 1)];
+
+        // "children": only children can be added; "all": siblings and new top-level nodes too.
+        let adding = "children";
+        const disable = (ids) => (items) =>
+            adding === "all" ? items : items.map((i) => (ids.includes(i.id) ? { ...i, disabled: true } : i));
+        const noSiblings = disable(["add_sibling_before", "add_sibling_after"]);
+
         graph.init("graph_here", {
             controls: true,
             // Data for nodes the built-in menu creates. Codes of later siblings aren't renumbered here.
-            new_node({ parent, siblings }) {
+            new_node({ kind, parent, siblings }) {
+                if (kind !== "child" && adding !== "all") return null;
                 const code = nextCode(parent?.code, siblings);
-                return { id: code, code, text: "New work package", progress: 0 };
+                return { id: code, code, template: "wbs", ...levelFor(parent) };
             }
         });
 
         // Class templates follow the data; graph.render() redraws after changing them.
         graph.templates.node_class = (node) => (node.status === "late" ? "late" : "");
-        // The project root can't be deleted: remove that item from its menu.
-        graph.templates.node_menu = (node, items) => (node.parent == null ? items.filter((i) => i.id !== "delete") : items);
+        // The project root can't be deleted; siblings only when allowed. The keyboard follows these menus.
+        graph.templates.node_menu = (node, items) =>
+            noSiblings(node.parent == null ? items.filter((i) => i.id !== "delete") : items);
+        graph.templates.view_menu = disable(["add_node"]);
 
         graph.parse({
             view: {
@@ -124,6 +153,10 @@
         document.getElementById("layout").addEventListener("change", (e) => {
             void graph.setLayout(e.target.value === "network" ? { type: "network", links: ["deps", "handoffs"] } : "wbs");
             graph.fit();
+        });
+        document.getElementById("adding").addEventListener("change", (e) => {
+            adding = e.target.value;
+            graph.closeMenu();
         });
         document.getElementById("depth1").addEventListener("click", () => void graph.collapseToDepth(1));
         document.getElementById("all").addEventListener("click", () => void graph.expandAll());

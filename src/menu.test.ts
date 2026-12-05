@@ -228,6 +228,24 @@ describe("built-in menu", () => {
     expect(view.root.querySelector(".grv-editor")).not.toBeNull();
   });
 
+  it("keyboard: editing keys follow the node menu", async () => {
+    const view = makeView({ controls: true });
+    view.templates.node_menu = (_node: NodeData, list: MenuItem[]) =>
+      list.filter((i) => i.id !== "delete").map((i) => (i.id === "add_sibling_after" ? { ...i, disabled: true } : i));
+    view.parse(wbs());
+    view.select("1.1");
+    const key = (k: string) => view.root.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    const count = view.serialize().nodes.length;
+    key("Enter");
+    key("Delete");
+    await flush();
+    expect(view.serialize().nodes).toHaveLength(count);
+    expect(view.root.querySelector(".grv-popup")).toBeNull();
+    key("Tab");
+    await flush();
+    expect(view.serialize().nodes).toHaveLength(count + 1);
+  });
+
   it("right-click opens the menu for what's under the pointer", () => {
     const view = makeView({ controls: true });
     view.parse(wbs());

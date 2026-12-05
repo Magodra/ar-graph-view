@@ -7,7 +7,10 @@ All notable changes to `ar-graph-view`. The format follows [Keep a Changelog](ht
 
 ### Changed
 
-## 0.1.0
+- **Editing keys follow the node menu.** Tab, Enter, F2 and Delete do nothing when `templates.node_menu` removed or disabled their item (`add_child`, `add_sibling_after`, `rename`, `delete`). Before, Enter still added a sibling and Delete still deleted a node whose menu had no Delete.
+- **Work breakdown structure example:** a switch between adding children only (Add sibling and Add node disabled with `node_menu` and `view_menu`) and children and siblings. New nodes get the `wbs` body template and the style of their level: a child of the project is a phase, deeper ones are work packages.
+
+## 0.1.1
 
 ### Added
 

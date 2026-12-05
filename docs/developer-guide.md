@@ -76,7 +76,7 @@ data ──parse──▶ model ──measure──▶ sizes ──layout──�
   - registering a built-in name rejects with `conflict`; a per-view shape doesn't leak to another view; a throwing `polygon` draws a `rect`.
 - `edges.test.ts`: straight, curved, orthogonal and tree routes, arrows.
 - `layers.test.ts`: which edges show in a hierarchy and a network block, edges between blocks (decided by the nearest common block), hidden layers, `links` with hidden layers, the reserved `tree` name.
-- `menu.test.ts`: items per node (no Collapse on a leaf, no Link with no layers), `node_menu` filtering and custom actions, add child / sibling with `new_node` (including `null` and a promise), rename commit and cancel, delete with children asking, the keyboard commands.
+- `menu.test.ts`: items per node (no Collapse on a leaf, no Link with no layers), `node_menu` filtering and custom actions, add child / sibling with `new_node` (including `null` and a promise), rename commit and cancel, delete with children asking, the keyboard commands (and that they follow `node_menu`).
 - `template.test.ts`: placeholders, escaping, sections.
 - `view.test.ts`: rendering, events, editing, selection, drag rules (real pointer events, a text-length `Measurer` from `test-utils.ts`), collapse, layers, the save queue against a mock `fetch` (success, rollback with cancelled followers, 409).
 - `react.test.ts`: the wrapper in jsdom.

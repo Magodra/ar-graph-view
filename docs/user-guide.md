@@ -417,7 +417,7 @@ Elbow edges with anchored ends leave and enter square to the sides and go around
 | A node: hover and click **⋯**, or right-click | Add child, Add sibling before / after, Rename, Link to… (on a layer), Collapse / Expand, Reset position, Delete |
 | An edge: right-click | Edit text, Move to layer, Delete |
 | The view: **☰** at the top left, or right-click the background | Add node, Layout, Layers (checkboxes), Reset layout, Fit |
-| Keyboard, with a node selected | Tab: add child · Enter: add sibling · F2: rename · Delete: delete · arrows: move the selection |
+| Keyboard, with a node selected | Tab: add child · Enter: add sibling · F2: rename · Delete: delete · arrows: move the selection (editing keys only when their menu item is there and enabled) |
 
 A new node opens its name for editing at once. Deleting a node with children asks whether to delete them too or keep them under the node's parent. Every item goes through the normal API, so you get the same events, and with `api_url` it's saved.
 
@@ -452,6 +452,16 @@ graph.templates.node_menu = (node, items) => [
     { id: "details", text: "Details…", action: (node) => openDetails(node.id) }
 ];
 ```
+
+Set `disabled: true` on an item to show it greyed out instead of removing it. For example, to let users add only children, as in the work breakdown structure example:
+
+```js
+const disable = (ids) => (items) => items.map((i) => (ids.includes(i.id) ? { ...i, disabled: true } : i));
+graph.templates.node_menu = disable(["add_sibling_before", "add_sibling_after"]);
+graph.templates.view_menu = disable(["add_node"]);              // no second top-level node either
+```
+
+The keyboard follows the node menu: Tab, Enter, F2 and Delete do nothing when their item (`add_child`, `add_sibling_after`, `rename`, `delete`) is removed or disabled.
 
 `edge_menu(edge, items)` and `view_menu(items)` work the same. Translate the texts with `init(..., { texts: { add_child: "Legg til under", ... } })`. Pick parts with `controls: { menu: true, zoom: true, layers: false }`. Open the menus and editors from your own buttons with `openMenu({ node_id })`, `startRename(id)` and `startLink(id, layer)`.
 

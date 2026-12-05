@@ -491,20 +491,25 @@ export class Menu {
       this.view.select(id);
       this.view.centerOn(id);
     };
+    // Editing keys follow the node menu: an item that node_menu removed or disabled has no key either.
+    const allowed = (id: string) => {
+      const item = this.nodeItems(node).find((i) => i.id === id);
+      return !!item && !item.disabled;
+    };
     const handled = (() => {
       switch (e.key) {
         case "Tab":
-          void this.addNew("child", node);
+          if (allowed("add_child")) void this.addNew("child", node);
           return true;
         case "Enter":
-          void this.addNew("sibling_after", node);
+          if (allowed("add_sibling_after")) void this.addNew("sibling_after", node);
           return true;
         case "F2":
-          this.startRename(node.id);
+          if (allowed("rename")) this.startRename(node.id);
           return true;
         case "Delete":
         case "Backspace":
-          this.remove(node.id);
+          if (allowed("delete")) this.remove(node.id);
           return true;
         case "ArrowUp":
           go(node.parent);
