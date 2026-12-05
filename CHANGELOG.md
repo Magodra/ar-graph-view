@@ -5,7 +5,9 @@ All notable changes to `ar-graph-view`. The format follows [Keep a Changelog](ht
 
 ## Unreleased
 
-First version (0.1.0): the component as designed in CLAUDE.md.
+### Changed
+
+## 0.1.0
 
 ### Added
 
