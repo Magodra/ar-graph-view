@@ -43,8 +43,9 @@ data ──parse──▶ model ──measure──▶ sizes ──layout──�
       .grv-edge-labels    HTML edge labels
       .grv-nodes
         .grv-node         one per visible node, positioned by transform
-          svg.grv-frame   the shape
+          svg.grv-frame   the shape's fill (and shadow)
           .grv-body       template output, in the content box
+          svg.grv-outline the shape's stroke, above the body so the body can't cover part of it
           .grv-label.grv-label--top-left ...
           .grv-toggle     collapse toggle
   .grv-menu               ☰ view menu button (controls)

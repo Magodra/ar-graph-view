@@ -38,9 +38,13 @@ export const PRESETS: Record<string, LayoutData> = {
   grid: { type: "hierarchy", direction: "down", children: "grid", columns: 3 },
   network: { type: "network" },
   manual: { type: "manual" },
+  activity_network: { type: "activity_network" },
 };
 
-export const LAYOUT_TYPES: readonly LayoutType[] = ["hierarchy", "network", "manual"];
+export const LAYOUT_TYPES: readonly LayoutType[] = ["hierarchy", "network", "manual", "activity_network"];
+
+/** Layout types where a user move is stored as an `offset` from the layout's place (the others store a `position`). */
+export const usesOffsets = (type: LayoutType): boolean => type === "hierarchy" || type === "activity_network";
 const DIRECTIONS: readonly Direction[] = ["down", "up", "right", "left"];
 export const ARRANGEMENTS: readonly Arrangement[] = ["row", "column", "grid", "both", "left", "right"];
 const ROUTINGS: readonly Routing[] = ["straight", "orthogonal", "curved"];
@@ -155,7 +159,7 @@ function toLayout(d: LayoutData, root: boolean): Layout {
   return {
     type,
     strict: d.strict ?? !root,
-    direction: d.direction ?? "down",
+    direction: d.direction ?? (type === "activity_network" ? "right" : "down"),
     children,
     leaves: d.leaves ?? children,
     columns: d.columns ?? 2,
@@ -167,7 +171,7 @@ function toLayout(d: LayoutData, root: boolean): Layout {
     belowLevel: Object.entries(d.below_level ?? {})
       .map(([depth, opts]) => [Number(depth), level(opts)] as [number, Partial<LevelOptions>])
       .sort((a, b) => a[0] - b[0]),
-    routing: d.routing ?? (type === "hierarchy" ? "orthogonal" : "straight"),
+    routing: d.routing ?? (type === "hierarchy" || type === "activity_network" ? "orthogonal" : "straight"),
     linkDistance: d.link_distance ?? 120,
     repulsion: d.repulsion ?? 1,
     iterations: d.iterations ?? 300,

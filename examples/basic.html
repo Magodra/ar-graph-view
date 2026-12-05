@@ -17,6 +17,7 @@
                 <option value="tree">tree</option>
                 <option value="list">list</option>
                 <option value="network">network</option>
+                <option value="activity_network">activity_network</option>
             </select>
         </label>
         <label>Direction
@@ -59,7 +60,11 @@
         // A layout as a preset name, or as an object with options.
         const applyLayout = () => {
             const preset = document.getElementById("layout").value;
-            const direction = document.getElementById("direction").value;
+            const directionSelect = document.getElementById("direction");
+            const direction = directionSelect.value;
+            // A network has no direction: grey it out (label and menu) while network is selected.
+            directionSelect.disabled = preset === "network";
+            directionSelect.parentElement.style.opacity = preset === "network" ? "0.5" : "";
             void graph.setLayout(preset === "network" ? "network" : { preset, direction });
             graph.fit();
         };

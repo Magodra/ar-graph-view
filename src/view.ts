@@ -29,7 +29,7 @@ import { Renderer, domMeasurer, type EdgeView, type GraphTemplates, type Measure
 import { ShapeRegistry, globalShapes, type ShapeDefinition, type ShapeOptions } from "./shapes";
 import { toSVG } from "./svg";
 import type { Anchor, Arrangement, DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point, Rect, Routing, StyleProps, ViewSettingsData } from "./types";
-import { ARRANGEMENTS } from "./layout/options";
+import { ARRANGEMENTS, usesOffsets } from "./layout/options";
 import { Viewport, type ViewportState } from "./viewport";
 
 export interface GraphOptions {
@@ -755,7 +755,7 @@ export class GraphView {
   }
 
   private freezeMoves(block: Block, except: Set<Id>): { id: Id; position: Point }[] {
-    if (block.layout.type === "hierarchy" || !this.layout) return [];
+    if (usesOffsets(block.layout.type) || !this.layout) return [];
     const model = this.model!;
     return block.members
       .filter((id) => !except.has(id) && !model.byId.get(id)?.position)
@@ -1127,7 +1127,7 @@ export class GraphView {
     const out = [unit];
     for (const d of model.descendants(unit)) {
       if (!tree.owner.has(d.id)) continue;
-      if (owner?.layout.type === "hierarchy") out.push(d.id);
+      if (owner && usesOffsets(owner.layout.type)) out.push(d.id);
       else if (own && inside(tree.owner.get(d.id)!, own)) out.push(d.id);
     }
     return out;
@@ -1200,7 +1200,7 @@ export class GraphView {
         for (const unit of units) {
           const node = model.byId.get(unit)!;
           const owner = tree.owner.get(unit)!;
-          if (owner.layout.type === "hierarchy") {
+          if (usesOffsets(owner.layout.type)) {
             moves.push({ id: unit, offset: roundPoint({ x: (node.offset?.x ?? 0) + d.x, y: (node.offset?.y ?? 0) + d.y }) });
           } else {
             const local = layout.local.get(unit)!;

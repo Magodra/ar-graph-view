@@ -5,7 +5,7 @@
  */
 import type { ClickKind } from "./drag";
 import { DEFAULT_LAYER, TREE_LAYER, uniqueId } from "./model";
-import { PRESETS } from "./layout/options";
+import { PRESETS, usesOffsets } from "./layout/options";
 import type { EdgeData, Id, NodeData, Point, ViewSettingsData } from "./types";
 import type { GraphView } from "./view";
 
@@ -340,7 +340,7 @@ export class Menu {
       index,
       siblings: structuredClone(siblings),
       view: structuredClone(model.data.view ?? {}),
-      ...(kind === "top" && position && rootType !== "hierarchy" ? { position } : {}),
+      ...(kind === "top" && position && !usesOffsets(rootType) ? { position } : {}),
     };
     try {
       const given = view.options.new_node ? await view.options.new_node(context) : undefined;

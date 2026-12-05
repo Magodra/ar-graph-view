@@ -296,7 +296,7 @@ components:
     Layout:
       type: object
       properties:
-        type: { type: string, enum: [hierarchy, network, manual] }
+        type: { type: string, enum: [hierarchy, network, manual, activity_network] }
         preset: { type: string }
         extends: { type: string }
         strict: { type: boolean }
@@ -390,7 +390,7 @@ components:
         text: { type: string }
         style: { $ref: "#/components/schemas/StyleRef" }
         visible: { type: boolean, default: true }
-        layouts: { type: array, items: { type: string, enum: [hierarchy, network, manual] } }
+        layouts: { type: array, items: { type: string, enum: [hierarchy, network, manual, activity_network] } }
     ViewSettings:
       type: object
       properties:

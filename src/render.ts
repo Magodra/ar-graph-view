@@ -3,8 +3,10 @@
  * and edges. The view calls `buildNodes` (write the DOM, then measure),
  * then the layout, then `place` and `drawEdges`.
  */
-import { anchoredRoute, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
-import type { GraphLayout, NodeSize } from "./layout/index";
+import { activityPorts, activityRoute, spreadLanes, type Ports, type LaneEdge, anchoredRoute, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
+import { linkKey } from "./layout/activity";
+import type { Block, GraphLayout, NodeSize } from "./layout/index";
+import type { Layout } from "./layout/options";
 import { commonBlock, layerShown } from "./layers";
 import { TREE_LAYER, type GraphModel } from "./model";
 import { ResolvedShape, frameSize, type ShapeRegistry } from "./shapes";
@@ -76,7 +78,10 @@ export interface RenderContext {
 export interface NodeView {
   id: Id;
   el: HTMLElement;
+  /** The shape's fill, under the body. */
   path: SVGPathElement;
+  /** The shape's stroke, over the body, so the body never covers part of it. */
+  outline: SVGPathElement;
   body: HTMLElement;
   shape: ResolvedShape;
   width: number;
@@ -201,7 +206,7 @@ export class Renderer {
     const { model, measurer } = ctx;
     this.nodesLayer.replaceChildren();
     this.nodes.clear();
-    const pending: { node: NodeData; el: HTMLElement; body: HTMLElement; path: SVGPathElement; style: StyleProps; labels: [LabelPosition, HTMLElement][]; info: NodeInfo }[] = [];
+    const pending: { node: NodeData; el: HTMLElement; body: HTMLElement; path: SVGPathElement; outline: SVGPathElement; style: StyleProps; labels: [LabelPosition, HTMLElement][]; info: NodeInfo }[] = [];
 
     // Write: build every element.
     for (const node of visible) {
@@ -228,7 +233,13 @@ export class Renderer {
       const body = div("grv-body");
       if (style.overflow === "visible") body.classList.add("grv-body--visible");
       fillBody(body, ctx, node, style, info);
-      el.append(frame, body);
+      // The stroke is drawn above the body: a body with a background up to the frame's edge
+      // (padding 0) would otherwise cover the inner half of it, making the sides look uneven.
+      const over = document.createElementNS(SVG, "svg");
+      over.classList.add("grv-outline");
+      const outline = document.createElementNS(SVG, "path");
+      over.append(outline);
+      el.append(frame, body, over);
 
       const labels: [LabelPosition, HTMLElement][] = [];
       const configured = { ...model.data.view?.labels, ...(style.labels as object | undefined), ...node.labels } as Record<LabelPosition, string | null | undefined>;
@@ -265,7 +276,7 @@ export class Renderer {
         el.append(button);
       }
       this.nodesLayer.append(el);
-      pending.push({ node, el, body, path, style, labels, info });
+      pending.push({ node, el, body, path, outline, style, labels, info });
     }
 
     // Read: shapes from CSS, then sizes.
@@ -300,6 +311,7 @@ export class Renderer {
       p.el.style.height = `${height}px`;
       p.el.dataset.shape = shape.name;
       p.path.setAttribute("d", shape.path(width, height));
+      p.outline.setAttribute("d", shape.path(width, height));
       const box = shape.contentBox(width, height);
       Object.assign(p.body.style, {
         left: `${box.x + padding}px`,
@@ -318,7 +330,7 @@ export class Renderer {
       }
       const size = { width, height, margins };
       sizes.set(p.node.id, size);
-      this.nodes.set(p.node.id, { id: p.node.id, el: p.el, path: p.path, body: p.body, shape, width, height, size });
+      this.nodes.set(p.node.id, { id: p.node.id, el: p.el, path: p.path, outline: p.outline, body: p.body, shape, width, height, size });
     });
     return sizes;
   }
@@ -427,6 +439,9 @@ export class Renderer {
       if (!list) groups.set(key, (list = []));
       list.push(p);
     }
+    // First what decides each route, so activity network edges can get their ports (one per layer at each side of a node).
+    type Prepared = { p: Planned; a: Frame; b: Frame; bow: number; info: ReturnType<GraphLayout["treeInfo"]["get"]>; block: Block; activity: Layout | null; routing: Routing; sourceAnchor?: Anchor; targetAnchor?: Anchor; anchored: boolean };
+    const prepared: Prepared[] = [];
     for (const p of planned) {
       const a = this.frame(layout, p.from, extra);
       const b = this.frame(layout, p.to, extra);
@@ -436,7 +451,10 @@ export class Renderer {
       const sign = String(p.from) < String(p.to) ? 1 : -1;
       const bow = group.length > 1 ? (index - (group.length - 1) / 2) * 28 * sign : 0;
       const info = p.id === null ? layout.treeInfo.get(p.from) : undefined;
-      const routing = (p.style.routing as Routing | undefined) ?? (info ? info.routing : "straight");
+      // In an activity network, edges default to the block's routing and run between its columns.
+      const block = commonBlock(layout.tree, p.from, p.to);
+      const activity = block.layout.type === "activity_network" ? block.layout : null;
+      const routing = (p.style.routing as Routing | undefined) ?? (info ? info.routing : activity ? activity.routing : "straight");
       // Anchored ends (stored, or being dragged); not on an edge redrawn to a collapsed ancestor.
       const own = p.id === null ? (p.item as NodeData).parent_edge : (p.item as EdgeData);
       const pv = this.preview && (p.id !== null ? this.preview.id === p.id : this.preview.id === null && this.preview.child === p.child) ? this.preview : null;
@@ -445,15 +463,30 @@ export class Renderer {
       const sourceAnchor = pick("source_anchor");
       const targetAnchor = pick("target_anchor");
       const anchored = sourceAnchor !== undefined || targetAnchor !== undefined;
+      prepared.push({ p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored });
+    }
+    const ported = prepared.filter((x) => !x.anchored && x.activity && x.routing === "orthogonal");
+    const ports = new Map<Planned, Ports>();
+    activityPorts(ported.map((x) => ({ from: x.p.from, to: x.p.to, layer: x.p.layer, a: x.a, b: x.b, direction: x.activity!.direction }))).forEach((pt, i) => ports.set(ported[i].p, pt));
+    // Routes next, so the turns of activity network edges can be spread into lanes before drawing.
+    const routed: { p: Planned; r: Route; routing: Routing; lanes?: Omit<LaneEdge, "route"> }[] = [];
+    for (const { p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored } of prepared) {
+      const among = !anchored && activity && routing === "orthogonal" ? activityRoute(a, b, activity.direction, activity.levelGap, layout.activityLinks.get(linkKey(p.from, p.to)), ports.get(p)) : null;
       let r: Route = anchored
         ? anchoredRoute(a, b, routing, sourceAnchor, targetAnchor)
         : info && routing === "orthogonal" && p.id === null
           ? treeRoute(a, b, info, !!info.assistants?.has(p.to))
-          : route(a, b, routing, bow);
+          : (among ?? route(a, b, routing, bow));
       if (!anchored && info && routing === "orthogonal" && p.id === null && a.shape.name !== "rect") {
         // The bus starts on the parent's outline, not its bounding box.
         r = clipStart(r, a);
       }
+      routed.push({ p, r, routing, lanes: among && activity ? { from: p.from, to: p.to, layer: p.layer, direction: activity.direction, gap: activity.levelGap, group: block.index } : undefined });
+    }
+    const laned = routed.filter((x) => x.lanes);
+    spreadLanes(laned.map((x) => ({ ...x.lanes!, route: x.r }))).forEach((r, i) => (laned[i].r = r));
+    for (const { p, r: routedR, routing } of routed) {
+      let r = routedR;
       const strokeWidth = num(p.style.stroke_width, 1.5);
       const size = arrowSize(strokeWidth);
       const sourceKind = (p.style.source_arrow as ArrowKind | undefined) ?? "none";

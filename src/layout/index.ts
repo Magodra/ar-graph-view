@@ -7,11 +7,12 @@
 import type { GraphModel } from "../model";
 import { blockLinks } from "../layers";
 import type { Id, Point, Rect } from "../types";
+import { layoutActivity, type ActivityLink } from "./activity";
 import { layoutHierarchy, type TreeInfo } from "./hierarchy";
 import type { Item } from "./item";
 import { layoutManual } from "./manual";
 import { layoutNetwork } from "./network";
-import type { Layout } from "./options";
+import { usesOffsets, type Layout } from "./options";
 
 export interface Block {
   /** Index in `BlockTree.all`; 0 is the root block. */
@@ -51,6 +52,8 @@ export interface GraphLayout {
   treeInfo: Map<Id, TreeInfo & { routing: Layout["routing"] }>;
   /** Bounding box of everything (frames and labels). */
   bounds: Rect;
+  /** Activity network links that go forward, by `linkKey(from, to)`: where they turn, and their corridors. */
+  activityLinks: Map<string, ActivityLink>;
 }
 
 export function buildBlocks(model: GraphModel): BlockTree {
@@ -84,6 +87,7 @@ export function layoutGraph(model: GraphModel, sizes: Map<Id, NodeSize>, labelsI
   const tree = buildBlocks(model);
   const local = new Map<Id, Point>();
   const treeInfo: GraphLayout["treeInfo"] = new Map();
+  const activityLinks = new Map<string, ActivityLink>();
 
   const simple = (id: Id): Item => {
     const size = sizes.get(id) ?? { width: 40, height: 32, margins: ZERO };
@@ -113,7 +117,7 @@ export function layoutGraph(model: GraphModel, sizes: Map<Id, NodeSize>, labelsI
     }
     const strict = block.layout.strict;
     const type = block.layout.type;
-    if (type !== "hierarchy" && !strict) {
+    if (!usesOffsets(type) && !strict) {
       for (const id of block.members) {
         const position = model.byId.get(id)?.position;
         if (position) items.get(id)!.fixed = position;
@@ -129,34 +133,38 @@ export function layoutGraph(model: GraphModel, sizes: Map<Id, NodeSize>, labelsI
       const result = layoutHierarchy(items, roots, block.layout);
       centers = result.centers;
       for (const [id, info] of result.info) treeInfo.set(id, { ...info, routing: block.layout.routing });
-      if (!strict) {
-        // User moves: a node's offset carries its subtree within the block.
-        const moved = new Map<Id, Point>();
-        for (const id of block.members) {
-          let dx = 0;
-          let dy = 0;
-          let current: Id | undefined = id;
-          while (current !== undefined && current !== block.root && items.has(current)) {
-            const offset = model.byId.get(current)?.offset;
-            if (offset) {
-              dx += offset.x;
-              dy += offset.y;
-            }
-            current = model.byId.get(current)?.parent;
-          }
-          if (dx || dy) {
-            const c = centers.get(id)!;
-            moved.set(id, { x: c.x + dx, y: c.y + dy });
-          }
-        }
-        for (const [id, p] of moved) centers.set(id, p);
-      }
+    } else if (type === "activity_network") {
+      const result = layoutActivity([...items.values()], blockLinks(model, tree, block, new Set(items.keys())), block.layout);
+      centers = result.centers;
+      for (const [key, link] of result.links) activityLinks.set(key, link);
     } else {
       const list = [...items.values()];
       centers =
         type === "network"
           ? layoutNetwork(list, blockLinks(model, tree, block, new Set(items.keys())), block.layout).centers
           : layoutManual(list).centers;
+    }
+    if (usesOffsets(type) && !strict) {
+      // User moves: a node's offset carries its subtree within the block.
+      const moved = new Map<Id, Point>();
+      for (const id of block.members) {
+        let dx = 0;
+        let dy = 0;
+        let current: Id | undefined = id;
+        while (current !== undefined && current !== block.root && items.has(current)) {
+          const offset = model.byId.get(current)?.offset;
+          if (offset) {
+            dx += offset.x;
+            dy += offset.y;
+          }
+          current = model.byId.get(current)?.parent;
+        }
+        if (dx || dy) {
+          const c = centers.get(id)!;
+          moved.set(id, { x: c.x + dx, y: c.y + dy });
+        }
+      }
+      for (const [id, p] of moved) centers.set(id, p);
     }
 
     // Sub-blocks are relative to their root's center.
@@ -187,7 +195,7 @@ export function layoutGraph(model: GraphModel, sizes: Map<Id, NodeSize>, labelsI
   };
 
   const { pos, bbox } = layoutBlock(tree.root);
-  return { tree, centers: pos, local, treeInfo, bounds: bbox };
+  return { tree, centers: pos, local, treeInfo, bounds: bbox, activityLinks };
 }
 
 /** The node whose block moves when the user drags `id`: climbs out of strict blocks. Null in a strict root block. */

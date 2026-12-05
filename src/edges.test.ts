@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchorToward, anchoredRoute, arrowPath, endOf, midpoint, route, routePath, shortenEnd, treeRoute, type Frame } from "./edges";
+import { activityPorts, activityRoute, anchorToward, spreadLanes, anchoredRoute, arrowPath, endOf, midpoint, route, routePath, shortenEnd, treeRoute, type Frame } from "./edges";
 import { ResolvedShape, ShapeRegistry } from "./shapes";
 
 const shapes = new ShapeRegistry();
@@ -78,6 +78,80 @@ describe("routing", () => {
     const right = treeRoute(frame(0, 0), frame(200, 0), { arrangement: "row", direction: "right", indent: 24 });
     expect(right.points[0]).toEqual({ x: 50, y: 0 });
     expect(right.points[3]).toEqual({ x: 150, y: 0 });
+  });
+});
+
+describe("activity network routing", () => {
+  it("runs along the source's row and turns in the gap before the target", () => {
+    // Columns 148 apart with a 48 gap: the turn is 24 before the target's left side.
+    expect(activityRoute(frame(0, 0), frame(296, 112), "right", 48)!.points).toEqual([{ x: 50, y: 0 }, { x: 222, y: 0 }, { x: 222, y: 112 }, { x: 246, y: 112 }]);
+    expect(activityRoute(frame(0, 0), frame(148, 0), "right", 48)!.points).toEqual([{ x: 50, y: 0 }, { x: 98, y: 0 }]);
+    expect(activityRoute(frame(0, 0), frame(0, 200), "down", 48)!.points).toEqual([{ x: 0, y: 20 }, { x: 0, y: 180 }]);
+    // Through a corridor one row (56) down: drop in the gap after the source, along, then up to the target.
+    expect(activityRoute(frame(0, 0), frame(444, 0), "right", 48, { drop: 74, turn: -74, corridor: 56 })!.points).toEqual([
+      { x: 50, y: 0 }, { x: 74, y: 0 }, { x: 74, y: 56 }, { x: 370, y: 56 }, { x: 370, y: 0 }, { x: 394, y: 0 },
+    ]);
+    // A corridor on the source's row (0) is a plain route.
+    expect(activityRoute(frame(0, 0), frame(444, 56), "right", 48, { drop: 74, turn: -74, corridor: 0 })!.points).toEqual([{ x: 50, y: 0 }, { x: 370, y: 0 }, { x: 370, y: 56 }, { x: 394, y: 56 }]);
+    // A target that isn't ahead: no activity route (routed as other edges).
+    expect(activityRoute(frame(300, 0), frame(0, 100), "right", 48)).toBeNull();
+    // Ports: leaving 14 px below the middle, arriving 14 px above it.
+    const ported = activityRoute(frame(0, 0), frame(148, 100), "right", 48, undefined, { out: 14, into: -14 })!.points;
+    expect([ported[0].y, ported[ported.length - 1].y]).toEqual([14, 86]);
+  });
+
+  it("gives each layer its own port at each side of a node, ordered by where the edges go", () => {
+    const e = (from: string, to: string, layer: string, a: Frame, b: Frame) => ({ from, to, layer, a, b, direction: "right" as const });
+    const t1 = frame(0, 0, "rect", 100, 60);
+    const t2 = frame(148, 0, "rect", 100, 60);
+    const t3 = frame(148, 100, "rect", 100, 60);
+    const t4 = frame(296, 100, "rect", 100, 60);
+    const ports = activityPorts([
+      e("t1", "t2", "deps", t1, t2), // straight: stays at the middle
+      e("t1", "t3", "deps", t1, t3), // shares deps' point out of t1
+      e("t1", "t3", "seq", t1, t3), // its own point, below (it goes down)
+      e("t2", "t4", "seq", t2, t4), // alone out of t2 and into t4: middle
+    ]);
+    expect(ports.map((p) => p.out)).toEqual([0, 0, 14, 0]);
+    // Into t3, both from above: the deps point (first seen) above the seq point, which is at the middle.
+    expect(ports.map((p) => p.into)).toEqual([0, -14, 0, 0]);
+    // Out of t2 on two layers, one straight and one down: the straight one at the middle, the other below.
+    const two = activityPorts([e("t2", "x", "deps", t2, frame(444, 0, "rect", 100, 60)), e("t2", "t4", "seq", t2, t4)]);
+    expect(two.map((p) => p.out)).toEqual([0, 14]);
+  });
+
+  it("spreads turns that overlap in one gap into lanes; edges from one node or into one node share theirs", () => {
+    // In the gap at x 222: a -> c (rows 0 to 2) and b -> d (rows 1 to 3) overlap; a -> e shares a's turn.
+    const poly = (...pts: [number, number][]) => ({ kind: "poly" as const, points: pts.map(([x, y]) => ({ x, y })) });
+    const edge = (from: string, to: string, route: ReturnType<typeof poly>, layer = "links") => ({ route, from, to, layer, direction: "right" as const, gap: 48, group: 0 });
+    const out = spreadLanes([
+      edge("a", "c", poly([50, 0], [222, 0], [222, 112], [246, 112])),
+      edge("b", "d", poly([50, 56], [222, 56], [222, 168], [246, 168])),
+      edge("a", "e", poly([50, 0], [222, 0], [222, 56], [246, 56])),
+      edge("a", "c", poly([50, 0], [222, 0], [222, 112], [246, 112]), "other"),
+    ]);
+    const xs = out.map((r) => Math.round(r.points[1].x * 10) / 10);
+    // Four lanes, 9.6 px apart around the middle, ordered so none cross: b -> d (ends lowest), a -> c,
+    // a -> c on the other layer, then a -> e (ends highest, so it would cross the others' turns if it were left of them).
+    expect(xs).toEqual([217.2, 207.6, 236.4, 226.8]);
+    expect(out[0].points.map((p) => p.y)).toEqual([0, 0, 112, 112]);
+  });
+
+  it("orders lanes so that edges from one side don't cross: the edge ending higher is nearer the target", () => {
+    const poly = (...pts: [number, number][]) => ({ kind: "poly" as const, points: pts.map(([x, y]) => ({ x, y })) });
+    const edge = (from: string, to: string, layer: string, route: ReturnType<typeof poly>) => ({ route, from, to, layer, direction: "right" as const, gap: 48, group: 0 });
+    // Two edges from one task to one task on two layers (spread apart by 14 px): the upper one turns right of the lower one.
+    const [upper, lower] = spreadLanes([
+      edge("a", "b", "deps", poly([50, 0], [222, 0], [222, 100], [246, 100])),
+      edge("a", "b", "seq", poly([50, 14], [222, 14], [222, 114], [246, 114])),
+    ]);
+    expect(upper.points[1].x).toBeGreaterThan(lower.points[1].x);
+    // Going up: the edge ending lower is nearer the target.
+    const [up1, up2] = spreadLanes([
+      edge("a", "b", "deps", poly([50, 100], [222, 100], [222, 0], [246, 0])),
+      edge("a", "b", "seq", poly([50, 114], [222, 114], [222, 14], [246, 14])),
+    ]);
+    expect(up2.points[1].x).toBeGreaterThan(up1.points[1].x);
   });
 });
 

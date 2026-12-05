@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - activity network</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+    <style>
+        .task { display: flex; height: 100%; font-size: 12px; text-align: left; }
+        .task .num {
+            writing-mode: vertical-rl; transform: rotate(180deg);
+            display: flex; align-items: center; justify-content: center;
+            width: 18px; background: #54aeff; color: #0a3069; font-weight: 600;
+            border-inline-start: 1px solid #b6d7f7;
+        }
+        .task .main { flex: 1; display: grid; grid-template-columns: 1fr 1fr; }
+        .task .name { grid-column: 1 / -1; background: #b6e3ff; text-align: center; font-weight: 600; border-bottom: 1px solid #b6d7f7; padding: 1px 4px; }
+        .task .main > span { padding: 1px 4px; border-bottom: 1px solid #b6d7f7; }
+        .task .main > span:nth-of-type(odd) { border-right: 1px solid #b6d7f7; }
+        .task .main > span:nth-last-of-type(-n + 2) { border-bottom: none; }
+        .task .main > span:nth-of-type(even) { text-align: right; }
+    </style>
+</head>
+<body>
+    <h1>Activity network</h1>
+    <p>The <code>activity_network</code> layout: columns by depth along the links (each task after the longest chain of tasks before it), rows from the start tasks, which each begin a row in the first column. A task stays on the row of its first predecessor when it can, so a chain of tasks reads left to right, and branches open rows below. Links run along the row and turn in the gap before the next column. <b>Order by</b> picks the link layer that orders the tasks (the layout's <code>links</code>, together with <code>tree</code>, the parent links) and shows only that layer. Drag a task to move it (kept as an <code>offset</code>); <b>Reset layout</b> puts it back. The critical path is red.</p>
+    <p>Add tasks with the menus (☰ <b>Add node</b>, or ⋯ on a task for <b>Add child</b>, which the child follows). New tasks start with the view's <code>node_defaults</code> (1 day, 0%, dates to be set), and the page's <code>new_node</code> gives each the next task number.</p>
+    <p class="controls">
+        <label>Order by
+            <select id="layer">
+                <option value="deps">Dependencies</option>
+                <option value="seq">Planned sequence</option>
+            </select>
+        </label>
+        <label>Direction
+            <select id="direction">
+                <option>right</option><option>down</option><option>left</option><option>up</option>
+            </select>
+        </label>
+        <button id="reset">Reset layout</button>
+    </p>
+    <div id="graph_here" style="height: 620px;"></div>
+    <script>
+        // New tasks get the next task number; their other fields come from view.node_defaults.
+        let lastNum = 10;  // the highest task number in the data below
+        graph.init("graph_here", {
+            controls: true,
+            new_node: () => {
+                do lastNum++; while (graph.getNode(`t${lastNum}`));  // skip ids in use
+                return { id: `t${lastNum}`, num: lastNum, text: `Task ${lastNum}` };
+            }
+        });
+        graph.parse({
+            view: {
+                name: "Release plan",
+                layout: { type: "activity_network", links: ["deps", "tree"], level_gap: 40, sibling_gap: 24 },
+                template: "task",
+                node_style: "task",
+                // What every task added with the menu starts with.
+                node_defaults: { duration: "1 day", done: "0%", start: "TBD", finish: "TBD" }
+            },
+            styles: {
+                nodes: {
+                    task:     { shape: "rect", width: 150, padding: 0, fill: "#ddf4ff", stroke: "#218bff" },
+                    critical: { stroke: "#cf222e", stroke_width: 2 }
+                },
+                edges: {
+                    follows:  { stroke: "#000000" },
+                    deps:     { stroke: "#0969da", target_arrow: "arrow" },
+                    critical: { stroke: "#cf222e", stroke_width: 2 },
+                    seq:      { stroke: "#8250df", dash: "dashed", target_arrow: "open" }
+                }
+            },
+            templates: {
+                task: "<div class='task'><div class='num'>{{num}}</div><div class='main'><div class='name'>{{text}}</div>" +
+                    "<span>{{duration}}</span><span>{{done}}</span><span>{{start}}</span><span>{{finish}}</span></div></div>"
+            },
+            link_layers: {
+                tree: { text: "Follows", style: "follows" },   // "Add child": the new task follows its parent
+                deps: { text: "Dependencies", style: "deps" },
+                seq:  { text: "Planned sequence", style: "seq", visible: false }
+            },
+            nodes: [
+                { id: "t1", num: 3,  text: "Task 1", duration: "3 days",  done: "100%", start: "May 2",  finish: "May 5", style: "critical" },
+                { id: "t2", num: 4,  text: "Task 2", duration: "10 days",  done: "50%",  start: "May 6", finish: "May 15" },
+                { id: "t3", num: 6,  text: "Task 3", duration: "11 days", done: "25%",  start: "May 6", finish: "May 16", style: "critical" },
+                { id: "t4", num: 7,  text: "Task 4", duration: "5 days",  done: "0%",  start: "May 18", finish: "May 22" },
+                { id: "t5", num: 9,  text: "Task 5", duration: "15 days", done: "0%",  start: "May 18", finish: "May 31", style: "critical" },
+                { id: "t6", num: 10, text: "Task 6", duration: "10 days",  done: "0%",  start: "June 1", finish: "June 11", style: "critical" }
+            ],
+            edges: [
+                { id: "d1", from: "t1", to: "t2", layer: "deps" },
+                { id: "d2", from: "t1", to: "t3", layer: "deps", style: "critical" },
+                { id: "d3", from: "t2", to: "t6", layer: "deps" },
+                { id: "d4", from: "t3", to: "t4", layer: "deps" },
+                { id: "d5", from: "t3", to: "t5", layer: "deps", style: "critical" },
+                { id: "d6", from: "t4", to: "t6", layer: "deps" },
+                { id: "d7", from: "t5", to: "t6", layer: "deps", style: "critical" },
+                // Another ordering of the same tasks: two teams working in sequence.
+                { id: "s1", from: "t1", to: "t3", layer: "seq" },
+                { id: "s2", from: "t3", to: "t5", layer: "seq" },
+                { id: "s3", from: "t2", to: "t4", layer: "seq" },
+                { id: "s4", from: "t4", to: "t6", layer: "seq" }
+            ]
+        });
+
+        // The ordering layer is the layout's `links`; only that layer is shown.
+        const applyLayout = async () => {
+            const layer = document.getElementById("layer").value;
+            const direction = document.getElementById("direction").value;
+            for (const name of ["deps", "seq"]) await graph.setLayerVisible(name, name === layer);
+            await graph.setLayout({ type: "activity_network", links: [layer, "tree"], direction, level_gap: 40, sibling_gap: 24 });
+            graph.fit();
+        };
+        document.getElementById("layer").addEventListener("change", () => void applyLayout());
+        document.getElementById("direction").addEventListener("change", () => void applyLayout());
+        document.getElementById("reset").addEventListener("click", () => void graph.resetLayout());
+    </script>
+</body>
+</html>

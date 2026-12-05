@@ -29,7 +29,7 @@ export type StyleProps = Record<string, unknown>;
 /** A style name, inline style properties, or an array of both. */
 export type StyleRef = string | StyleProps | (string | StyleProps)[];
 
-export type LayoutType = "hierarchy" | "network" | "manual";
+export type LayoutType = "hierarchy" | "network" | "manual" | "activity_network";
 export type Direction = "down" | "up" | "right" | "left";
 /** How a parent's children are placed. `both`, `left`, `right`: hanging from a line down from the parent (described for direction `down`). */
 export type Arrangement = "row" | "column" | "grid" | "both" | "left" | "right";

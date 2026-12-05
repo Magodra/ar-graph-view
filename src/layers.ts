@@ -47,7 +47,7 @@ export function itemIn(model: GraphModel, tree: BlockTree, block: Block, id: Id)
   return null;
 }
 
-/** The links that pull in a block, as pairs of its items. */
+/** The links that pull in a block (or order it, in an activity network), as pairs of its items: from, to. */
 export function blockLinks(model: GraphModel, tree: BlockTree, block: Block, items: Set<Id>): [Id, Id][] {
   const pulling = pullingLayers(model, block);
   const links: [Id, Id][] = [];
@@ -62,7 +62,7 @@ export function blockLinks(model: GraphModel, tree: BlockTree, block: Block, ite
   if (pulling.has(TREE_LAYER)) {
     for (const id of block.members) {
       const parent = model.byId.get(id)?.parent;
-      if (parent !== undefined) add(id, parent);
+      if (parent !== undefined) add(parent, id);
     }
   }
   for (const edge of model.edges) {

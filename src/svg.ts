@@ -68,6 +68,8 @@ export function toSVG(renderer: Renderer, layout: GraphLayout): string {
     parts.push(`<path d="${esc(view.path.getAttribute("d") ?? "")}" style="${esc(inlineStyle(view.path, PAINT))}"/>`);
     const body = view.body;
     parts.push(`<foreignObject x="${body.offsetLeft}" y="${body.offsetTop}" width="${body.offsetWidth}" height="${body.offsetHeight}">${html(body)}</foreignObject>`);
+    // The stroke over the body, as on screen.
+    parts.push(`<path d="${esc(view.outline.getAttribute("d") ?? "")}" style="${esc(inlineStyle(view.outline, PAINT))}"/>`);
     for (const label of view.el.querySelectorAll<HTMLElement>(".grv-label")) {
       parts.push(`<foreignObject x="${label.offsetLeft}" y="${label.offsetTop}" width="${label.offsetWidth + 2}" height="${label.offsetHeight + 2}">${html(label)}</foreignObject>`);
     }

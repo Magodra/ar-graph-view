@@ -308,3 +308,88 @@ describe("manual", () => {
     expect(overlaps(centers)).toEqual([]);
   });
 });
+
+describe("activity network", () => {
+  // The tasks of a small project: 1 before 2 and 3, 3 before 4 and 5, 2, 4 and 5 before 6.
+  const project = (layout: unknown = "activity_network", extra: Partial<GraphData> = {}): GraphData => ({
+    view: { layout: layout as never },
+    nodes: ["t1", "t2", "t3", "t4", "t5", "t6"].map((id) => ({ id })),
+    edges: [
+      ["t1", "t2"], ["t1", "t3"], ["t3", "t4"], ["t3", "t5"], ["t2", "t6"], ["t4", "t6"], ["t5", "t6"],
+    ].map(([from, to], i) => ({ id: `e${i}`, from, to })),
+    ...extra,
+  });
+  // 100 × 40 frames, level_gap 48 between columns, sibling_gap 16 between rows.
+  const cell = (column: number, row: number) => ({ x: column * 148 + 50, y: row * 56 + 20 });
+
+  it("columns by depth, rows from the sources: a chain stays on its row, branches open rows below", () => {
+    const { centers } = run(project());
+    expect(at(centers, "t1")).toEqual(cell(0, 0));
+    expect(at(centers, "t2")).toEqual(cell(1, 0));
+    expect(at(centers, "t3")).toEqual(cell(1, 1));
+    expect(at(centers, "t4")).toEqual(cell(2, 1));
+    expect(at(centers, "t5")).toEqual(cell(2, 2));
+    // After its last predecessor, on the highest row of its predecessors.
+    expect(at(centers, "t6")).toEqual(cell(3, 0));
+  });
+
+  it("a link across columns keeps a free corridor: a task in its way moves it to a row of its own, and later tasks go around it", () => {
+    // t11 follows t2 (a child), so t2 -> t6 can't run along t2's row past t11: it drops to row 1,
+    // which is kept free in t2's column too, so t3 (and t4, t5 after it) move down a row; t6 meets the corridor.
+    const data = project();
+    data.nodes.push({ id: "t11", parent: "t2" });
+    const result = run(data);
+    expect(at(result.centers, "t11")).toEqual(cell(2, 0));
+    expect(at(result.centers, "t6")).toEqual(cell(3, 1));
+    expect(at(result.centers, "t3")).toEqual(cell(1, 2));
+    expect(at(result.centers, "t4")).toEqual(cell(2, 2));
+    expect(at(result.centers, "t5")).toEqual(cell(2, 3));
+    // The corridor, relative to t2's center: one row down.
+    expect(result.activityLinks.get(JSON.stringify(["t2", "t6"]))).toEqual({ drop: 74, turn: -74, corridor: 56 });
+    // Without t11 the corridor stays on t2's row.
+    expect(run(project()).activityLinks.get(JSON.stringify(["t2", "t6"]))?.corridor).toBe(0);
+    // A link to the next column: no corridor; it turns in the gap between them.
+    expect(run(project()).activityLinks.get(JSON.stringify(["t1", "t3"]))).toEqual({ drop: 74, turn: -74 });
+  });
+
+  it("every node without predecessors starts a row in the first column", () => {
+    const data = project();
+    data.nodes.push({ id: "s1" }, { id: "s2" });
+    data.edges!.push({ id: "x", from: "s2", to: "t6" });
+    const { centers } = run(data);
+    expect(at(centers, "s1")).toEqual(cell(0, 3));
+    expect(at(centers, "s2")).toEqual(cell(0, 4));
+  });
+
+  it("ignores a link that closes a cycle, and links of layers that aren't shown", () => {
+    const data = project();
+    data.edges!.push({ id: "back", from: "t6", to: "t1" });
+    expect(at(run(data).centers, "t6")).toEqual(cell(3, 0));
+    const hidden = project(undefined, { link_layers: { links: { layouts: ["hierarchy"] } } });
+    expect(at(run(hidden).centers, "t2")).toEqual(cell(0, 1));
+  });
+
+  it("rotates with direction, and parent links count when the tree layer is shown", () => {
+    const { centers } = run(project({ type: "activity_network", direction: "down" }));
+    expect(at(centers, "t3")).toEqual({ x: 1 * 116 + 50, y: 1 * 88 + 20 });
+    const tree = run({ view: { layout: "activity_network" }, nodes: [{ id: "p" }, { id: "c", parent: "p" }] }).centers;
+    expect(at(tree, "c")).toEqual(cell(1, 0));
+  });
+
+  it("centers a box in its cell, and adds user offsets", () => {
+    const data = project();
+    data.nodes[1].offset = { x: 5, y: 7 };
+    const s = sizes(data);
+    s.set("t4", size(160, 40));
+    const { centers } = layoutGraph(parse(data), s);
+    expect(at(centers, "t2")).toEqual({ x: 148 + 50 + 5, y: 20 + 7 });
+    expect(at(centers, "t4")).toEqual({ x: 2 * 148 + 80, y: 56 + 20 });
+    expect(at(centers, "t5")).toEqual({ x: 2 * 148 + 80, y: 2 * 56 + 20 });
+    expect(at(centers, "t6")).toEqual({ x: 2 * 148 + 160 + 48 + 50, y: 20 });
+  });
+
+  it("defaults: direction right, orthogonal routing", () => {
+    const layout = resolveLayout("activity_network", {}, true);
+    expect(layout).toMatchObject({ type: "activity_network", direction: "right", routing: "orthogonal" });
+  });
+});

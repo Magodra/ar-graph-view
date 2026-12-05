@@ -6,7 +6,7 @@
 |------|---------|
 | **Node** | One item in the graph. A node can have a `parent`; the parent links make a hierarchy (a forest: several top-level nodes are fine). |
 | **Edge** | An extra link between two nodes (`from`, `to`), such as a dependency. The links from nodes to their parents are drawn as edges too (*tree edges*), but aren't listed in `edges`. |
-| **Layout** | How nodes are placed: `hierarchy`, `network` or `manual`, with options, or a preset such as `org` or `wbs`. |
+| **Layout** | How nodes are placed: `hierarchy`, `network`, `manual` or `activity_network`, with options, or a preset such as `org` or `wbs`. |
 | **Block** | A part of the graph that one layout places. The whole graph is the root block (`view.layout`); a node with its own `layout` makes its descendants a sub-block. |
 | **Frame** | The node's outline: a shape such as a rectangle or octagon. |
 | **Body** | What's inside the frame, from a template. |
@@ -51,6 +51,7 @@ Set the layout of the whole graph with `view.layout`, or later with `graph.setLa
 | `grid` | Children in a grid of three columns under their parent. |
 | `network` | Force-directed: linked nodes pull together, all nodes push apart. |
 | `manual` | Nodes where you (or the user) put them. |
+| `activity_network` | An activity (precedence) network: tasks in columns by how many tasks come before them, left to right. |
 
 A preset can be adjusted: `{ preset: "org", level_gap: 64 }`.
 
@@ -112,6 +113,22 @@ Both the tree edges and the extra edges pull in a network layout. The layout is 
 
 Nodes are drawn at their `position`. Nodes without one are put in a grid beside the others until the user moves them.
 
+### Activity network
+
+For project plans drawn as a network of tasks. The links of one or more link layers say which task comes before which; each task goes in the column after its latest predecessor, so tasks without predecessors are in the first column, each on a row of its own. A task stays on the row of its predecessor when that place is free, so a chain of tasks reads along one row, and branches open rows below. Links run along the row and turn in the gap before the next column. A link that skips columns keeps a free row to run along: when a task is in its way, the link drops to the first free row right after its source, and the tasks below make room. Where several links turn in the same gap between columns, each gets its own lane, so their vertical stretches don't overlap; links from the same task, or into the same task, on the same layer share theirs. Links of different layers leave and enter a task at different points (links on the same layer share theirs). The lanes are ordered so the links don't cross: of two links going down through a gap, the one going to the higher row turns nearer its target.
+
+```js
+graph.setLayout({
+  type: "activity_network",
+  links: ["deps"],        // the layers that order the tasks; default: every layer shown in this layout
+  direction: "right",     // the default; also "down", "left", "up"
+  level_gap: 40,          // between columns (default 48)
+  sibling_gap: 24         // between rows (default 16)
+});
+```
+
+Parent links count too while the `tree` layer is shown, from parent to child. A link that would close a cycle is ignored. Dragging a task stores an `offset`, as in a hierarchy; `resetLayout()` puts it back. See [examples/activity-network.html](../examples/activity-network.html).
+
 ### Layouts inside layouts
 
 Give a node a `layout` and its descendants are laid out by it, as a block inside the outer layout:
@@ -138,7 +155,7 @@ nodes: [ { id: "dev", text: "Development", layout: "team" }, ... ]
 
 Users drag nodes to arrange the graph their way. The arrangement is stored in the data, so `serialize()` and the REST API keep it.
 
-- **In a hierarchy**, a move is stored as the node's `offset` from where the layout put it, and the node's subtree moves with it. Because it's relative, the arrangement survives when nodes are added elsewhere.
+- **In a hierarchy or an activity network**, a move is stored as the node's `offset` from where the layout put it, and the node's subtree moves with it. Because it's relative, the arrangement survives when nodes are added elsewhere.
 - **In a network or manual layout**, a move is stored as the node's `position`. In a network, the first drag stores the position of every node in that block (`freeze: "on_drag"`, the default), so nothing else moves; with `freeze: "never"` the other nodes rearrange around the dragged one.
 - **In a strict block**, the whole block moves.
 - Selected nodes move together.

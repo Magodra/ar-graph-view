@@ -3,9 +3,10 @@
  * label point. Pure geometry, so it is tested without a DOM.
  */
 import { axis } from "./layout/item";
+import type { ActivityLink } from "./layout/activity";
 import type { TreeInfo } from "./layout/hierarchy";
 import type { ResolvedShape } from "./shapes";
-import type { Anchor, ArrowKind, Point, Routing } from "./types";
+import type { Anchor, ArrowKind, Direction, Id, Point, Routing } from "./types";
 
 /** A placed node frame: its center and size. */
 export interface Frame {
@@ -146,16 +147,7 @@ export function elbow(a: Point, da: Point, b: Point, db: Point): Point[] {
       points = [a, a1, ha ? { x: a1.x, y: b1.y } : { x: b1.x, y: a1.y }, b1, b];
     }
   }
-  // Drop repeated and collinear points.
-  const out: Point[] = [];
-  for (const p of points) {
-    const last = out[out.length - 1];
-    if (last && Math.abs(last.x - p.x) < 1e-6 && Math.abs(last.y - p.y) < 1e-6) continue;
-    const prev = out[out.length - 2];
-    if (prev && last && ((Math.abs(prev.x - last.x) < 1e-6 && Math.abs(last.x - p.x) < 1e-6) || (Math.abs(prev.y - last.y) < 1e-6 && Math.abs(last.y - p.y) < 1e-6))) out.pop();
-    out.push(p);
-  }
-  return out;
+  return tidy(points);
 }
 
 /** A tree edge from a parent to a child in a hierarchy: a bus for rows and grids, a spine for columns and hanging children. */
@@ -188,6 +180,223 @@ export function treeRoute(parent: Frame, child: Frame, info: TreeInfo, assistant
     mid = Math.max(center + (info.busMin ?? p.H / 2 + near), Math.min(center + info.bus, end.m - near));
   }
   return { kind: "poly", points: [pt(start.c, start.m), pt(start.c, mid), pt(end.c, mid), pt(end.c, end.m)] };
+}
+
+/**
+ * An orthogonal edge in an activity network (described for direction `right`): out of the
+ * source's right side, along its row, down or up in the gap before the target's column
+ * (`gap / 2` before the target), into the target's left side. Edges into one target share
+ * that last stretch. With the layout's `link`, it turns in the middle of the gaps; with a
+ * corridor (a link that spans columns), it drops into the corridor in the gap after the source
+ * and runs along it to the gap before the target. Null when the target isn't ahead of the source
+ * (moved back by the user, or a link that closes a cycle): those are routed as other edges.
+ * `spreadLanes` then moves apart turns that would overlap.
+ *
+ * `ports`: where it leaves and arrives, across, relative to the middle of the side (`activityPorts`).
+ */
+export function activityRoute(a: Frame, b: Frame, direction: Direction, gap: number, link?: ActivityLink, ports?: Ports): Route | null {
+  const ax = axis(direction);
+  const A = ax.toL(a);
+  const B = ax.toL(b);
+  const sa = ax.size(a.width, a.height);
+  const sb = ax.size(b.width, b.height);
+  const out = ports?.out ?? 0;
+  const into = ports?.into ?? 0;
+  const start = { c: A.c + out, m: A.m + sa.H / 2 };
+  const end = { c: B.c + into, m: B.m - sb.H / 2 };
+  const room = end.m - start.m;
+  if (room < 8) return null;
+  const pt = (c: number, m: number) => ax.fromL(c, m);
+  const step = Math.min(gap / 2, room / 2);
+  let turn = Math.max(end.m - step, start.m + step);
+  let drop = Math.min(start.m + step, turn);
+  // The layout's gaps, when the nodes are still where it put them (no offsets in the way).
+  if (link && start.m < A.m + link.drop && A.m + link.drop <= B.m + link.turn && B.m + link.turn < end.m) {
+    drop = A.m + link.drop;
+    turn = B.m + link.turn;
+  }
+  const corridor = link?.corridor;
+  if (corridor !== undefined) {
+    const lane = A.c + corridor + out;
+    return { kind: "poly", points: tidy([start, { c: start.c, m: drop }, { c: lane, m: drop }, { c: lane, m: turn }, { c: end.c, m: turn }, end].map((p) => pt(p.c, p.m))) };
+  }
+  if (Math.abs(start.c - end.c) < 0.5) return { kind: "poly", points: [pt(start.c, start.m), pt(start.c, end.m)] };
+  return { kind: "poly", points: [pt(start.c, start.m), pt(start.c, turn), pt(end.c, turn), pt(end.c, end.m)] };
+}
+
+/** Where an activity network edge leaves its source and arrives at its target: across, relative to the middle of the side. */
+export interface Ports {
+  out: number;
+  into: number;
+}
+
+/** An activity network edge, for `activityPorts`. */
+export interface PortEdge {
+  from: Id;
+  to: Id;
+  layer: string;
+  a: Frame;
+  b: Frame;
+  direction: Direction;
+}
+
+/**
+ * The ports of activity network edges (described for direction `right`): at each side of a node
+ * (out of the source, into the target), each layer's edges get their own point; edges on one
+ * layer share theirs (they fan out or merge there), except several between the same two nodes.
+ * The points are ordered top to bottom by where their edges go (the mean of the other ends,
+ * relative to the node), ties by layer in the order first seen, so that they don't cross; the
+ * point whose edges go straightest stays at the middle of the side, the others 14 px apart
+ * (closer on a small node). Returns the ports in the same order as the edges.
+ */
+export function activityPorts(edges: PortEdge[]): Ports[] {
+  const layerOrder = new Map<string, number>();
+  for (const e of edges) if (!layerOrder.has(e.layer)) layerOrder.set(e.layer, layerOrder.size);
+  // Edges on one layer between the same two nodes: their index, so each gets its own point.
+  const seen = new Map<string, number>();
+  const nth = edges.map((e) => {
+    const key = JSON.stringify([e.from, e.to, e.layer]);
+    const n = seen.get(key) ?? 0;
+    seen.set(key, n + 1);
+    return n;
+  });
+  type Port = { layer: string; nth: number; members: number[]; deltas: number[] };
+  const sides = new Map<string, { size: number; ports: Map<string, Port> }>();
+  const add = (side: string, size: number, port: string, layer: string, n: number, edge: number, delta: number) => {
+    let s = sides.get(side);
+    if (!s) sides.set(side, (s = { size, ports: new Map() }));
+    let p = s.ports.get(port);
+    if (!p) s.ports.set(port, (p = { layer, nth: n, members: [], deltas: [] }));
+    p.members.push(edge);
+    p.deltas.push(delta);
+  };
+  edges.forEach((e, i) => {
+    const ax = axis(e.direction);
+    const A = ax.toL(e.a);
+    const B = ax.toL(e.b);
+    add(JSON.stringify(["out", e.from]), ax.size(e.a.width, e.a.height).W, JSON.stringify([e.layer, nth[i]]), e.layer, nth[i], i, B.c - A.c);
+    add(JSON.stringify(["in", e.to]), ax.size(e.b.width, e.b.height).W, JSON.stringify([e.layer, nth[i]]), e.layer, nth[i], i, A.c - B.c);
+  });
+  const result: Ports[] = edges.map(() => ({ out: 0, into: 0 }));
+  for (const [side, { size, ports }] of sides) {
+    const list = [...ports.values()].map((p) => ({ ...p, mean: p.deltas.reduce((x, y) => x + y, 0) / p.deltas.length }));
+    list.sort((x, y) => x.mean - y.mean || layerOrder.get(x.layer)! - layerOrder.get(y.layer)! || x.nth - y.nth);
+    let z = 0;
+    list.forEach((p, i) => {
+      // The straightest; of equally straight ones going up, the last (so the others are above it).
+      const d = Math.abs(p.mean) - Math.abs(list[z].mean);
+      if (d < -0.5 || (d <= 0.5 && p.mean < -0.5)) z = i;
+    });
+    const reach = Math.max(1, z, list.length - 1 - z);
+    const spacing = Math.min(14, Math.max(0, size / 2 - 4) / reach);
+    const outSide = side.startsWith('["out"');
+    list.forEach((p, i) => {
+      for (const edge of p.members) result[edge][outSide ? "out" : "into"] = (i - z) * spacing;
+    });
+  }
+  return result;
+}
+
+/** An activity network edge's route, for `spreadLanes`. */
+export interface LaneEdge {
+  route: Route;
+  from: Id;
+  to: Id;
+  layer: string;
+  direction: Direction;
+  gap: number;
+  /** Edges are spread only against others with the same group (their block). */
+  group: number;
+}
+
+/**
+ * Moves apart the turns of activity network edges that run in the same gap and would overlap:
+ * each turn (a stretch across the rows) gets a lane, lanes spread around the middle of the gap
+ * (at most 10 px apart). Turns share a lane only when they overlap where edges meet anyway: the
+ * first turns of edges from one node, or the last turns of edges into one node, on one layer.
+ * Lanes are ordered so that overlapping turns don't cross (described for direction `right`):
+ * of two turns going down, the one ending lower is nearer the source (left), and of two ending on
+ * the same row the one starting higher is nearer the target; turns going up the other way round,
+ * and turns going down left of those going up. Returns the routes, changed where needed, in the
+ * same order.
+ */
+export function spreadLanes(edges: LaneEdge[]): Route[] {
+  type Seg = { edge: number; i: number; s: number; e: number; lo: number; hi: number; first: boolean; last: boolean; from: Id; to: Id; layer: string };
+  const logical = edges.map((e) => (e.route.kind === "poly" ? e.route.points.map((p) => axis(e.direction).toL(p)) : null));
+  const gaps = new Map<string, Seg[]>();
+  edges.forEach((e, edge) => {
+    const L = logical[edge];
+    if (!L || L.length < 4) return;
+    for (let i = 1; i + 2 < L.length; i++) {
+      if (Math.abs(L[i].m - L[i + 1].m) > 1e-6 || Math.abs(L[i].c - L[i + 1].c) < 0.5) continue;
+      const key = `${e.group}|${e.direction}|${Math.round(L[i].m)}`;
+      let list = gaps.get(key);
+      if (!list) gaps.set(key, (list = []));
+      list.push({ edge, i, s: L[i].c, e: L[i + 1].c, lo: Math.min(L[i].c, L[i + 1].c), hi: Math.max(L[i].c, L[i + 1].c), first: i === 1, last: i + 2 === L.length - 1, from: e.from, to: e.to, layer: e.layer });
+    }
+  });
+  const shares = (x: Seg, y: Seg) =>
+    x.layer === y.layer && ((x.first && y.first && x.from === y.from) || (x.last && y.last && x.to === y.to));
+  const overlaps = (x: Seg, y: Seg) => x.lo < y.hi + 2 && y.lo < x.hi + 2;
+  for (const segs of gaps.values()) {
+    if (segs.length < 2) continue;
+    // Left to right: turns going down (lower ends first, then higher starts), then turns going up (higher ends first, then lower starts).
+    const order = (x: Seg): [number, number, number] => (x.e > x.s ? [0, -x.e, -x.s] : [1, x.e, x.s]);
+    const sorted = [...segs].sort((x, y) => {
+      const a = order(x);
+      const b = order(y);
+      return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+    });
+    // Each turn right of every lane with a turn it overlaps (and doesn't share with), so the order holds;
+    // in the lane of a turn it shares with when there is one further right.
+    const laneOf = new Map<Seg, number>();
+    let lanes = 0;
+    for (const s of sorted) {
+      let after = -1;
+      let join = Infinity;
+      for (const [o, lane] of laneOf) {
+        if (!overlaps(s, o)) continue;
+        if (shares(s, o)) join = Math.min(join, lane);
+        else after = Math.max(after, lane);
+      }
+      let lane = after + 1;
+      if (join !== Infinity && join > after) {
+        // Joining is fine only if nothing in that lane conflicts with s.
+        const ok = [...laneOf].every(([o, l]) => l !== join || !overlaps(s, o) || shares(s, o));
+        if (ok) lane = join;
+      }
+      laneOf.set(s, lane);
+      lanes = Math.max(lanes, lane + 1);
+    }
+    if (lanes < 2) continue;
+    const gap = edges[segs[0].edge].gap;
+    const spacing = Math.min(10, gap / (lanes + 1));
+    for (const s of segs) {
+      const shift = (laneOf.get(s)! - (lanes - 1) / 2) * spacing;
+      const L = logical[s.edge]!;
+      L[s.i] = { c: L[s.i].c, m: L[s.i].m + shift };
+      L[s.i + 1] = { c: L[s.i + 1].c, m: L[s.i + 1].m + shift };
+    }
+  }
+  return edges.map((e, edge) => {
+    const L = logical[edge];
+    if (!L) return e.route;
+    const ax = axis(e.direction);
+    return { kind: "poly", points: L.map((p) => ax.fromL(p.c, p.m)) };
+  });
+}
+
+/** Drops repeated and collinear points of an orthogonal path. */
+function tidy(points: Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of points) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.x - p.x) < 1e-6 && Math.abs(last.y - p.y) < 1e-6) continue;
+    const prev = out[out.length - 2];
+    if (prev && last && ((Math.abs(prev.x - last.x) < 1e-6 && Math.abs(last.x - p.x) < 1e-6) || (Math.abs(prev.y - last.y) < 1e-6 && Math.abs(last.y - p.y) < 1e-6))) out.pop();
+    out.push(p);
+  }
+  return out;
 }
 
 /** An edge between two frames. `bow` spreads parallel edges apart (px, perpendicular). */

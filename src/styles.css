@@ -193,18 +193,32 @@
   cursor: grabbing;
 }
 
-.grv-frame {
+.grv-frame,
+.grv-outline {
   position: absolute;
   left: 0;
   top: 0;
   width: 100%;
   height: 100%;
   overflow: visible;
+}
+
+.grv-frame {
   filter: var(--grv-node-shadow, none);
 }
 
+/* The fill under the body; the stroke (.grv-outline) over it, so the body can't cover part of it. */
 .grv-frame path {
   fill: var(--grv-node-fill);
+  stroke: none;
+}
+
+.grv-outline {
+  pointer-events: none;
+}
+
+.grv-outline path {
+  fill: none;
   stroke: var(--grv-node-stroke);
   stroke-width: var(--grv-node-stroke-width);
   stroke-dasharray: var(--grv-node-dash, none);
@@ -212,12 +226,12 @@
   vector-effect: non-scaling-stroke;
 }
 
-.grv-node--selected .grv-frame path {
+.grv-node--selected .grv-outline path {
   stroke: var(--grv-selected);
   stroke-width: calc(var(--grv-node-stroke-width) + 1.5px);
 }
 
-.grv-node--drop .grv-frame path {
+.grv-node--drop .grv-outline path {
   stroke: var(--grv-drop);
   stroke-width: calc(var(--grv-node-stroke-width) + 2px);
   stroke-dasharray: 4 3;
@@ -460,7 +474,7 @@
   cursor: crosshair;
 }
 
-.grv--linking .grv-node:hover .grv-frame path {
+.grv--linking .grv-node:hover .grv-outline path {
   stroke: var(--grv-selected);
   stroke-dasharray: 4 3;
 }

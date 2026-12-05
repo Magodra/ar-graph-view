@@ -35,7 +35,7 @@ Run `npm run lint` and `npm test` before calling a change done.
   3. **Layout** (`layout/*.ts`): pure functions from sizes and the model to node positions. No DOM, so they are unit-tested directly.
   4. **Place** (`render.ts`): positions are written as CSS transforms.
   5. **Route** (`edges.ts`): edge paths, arrows and edge labels, from the placed frames.
-- **Rendering:** a hybrid of HTML and SVG. Node bodies are HTML (templates produce HTML), each node's frame is a small inline SVG (so octagons and hexagons get real strokes), edges are one SVG under the nodes. The whole view re-renders after each change, as in the timeline; there is no diffing. Every render remeasures every visible node, writing all elements first and reading all sizes after, so the browser lays out once. **TBD:** caching sizes per node (by body HTML, labels and style) and virtualization, when graphs of about 1000 nodes get slow. During a drag only `place` and `drawEdges` run, with the drag delta; nothing is measured or laid out.
+- **Rendering:** a hybrid of HTML and SVG. Node bodies are HTML (templates produce HTML), each node's frame is a small inline SVG (so octagons and hexagons get real strokes): the fill in `svg.grv-frame` under the body, the stroke in `svg.grv-outline` over it (so a body with a background up to the frame's edge can't cover part of the stroke), edges are one SVG under the nodes. The whole view re-renders after each change, as in the timeline; there is no diffing. Every render remeasures every visible node, writing all elements first and reading all sizes after, so the browser lays out once. **TBD:** caching sizes per node (by body HTML, labels and style) and virtualization, when graphs of about 1000 nodes get slow. During a drag only `place` and `drawEdges` run, with the drag delta; nothing is measured or laid out.
 - **Layout stability:** a layout must give the same positions for the same data, always. No randomness except from `layout.seed`; iterate nodes and edges in data (block members: tree) order. User moves are stored in the data (`offset`, `position`), never only in the DOM.
 - **Viewport:** the graph lives in graph coordinates (px at zoom 1, y down). The viewport (pan and zoom) is one transform on `.grv-viewport`; it isn't part of the data.
 - **Drag and drop:** native pointer events (`src/drag.ts`), as in the timeline: a 4 px threshold (`DRAG_THRESHOLD`) between click and drag, Escape cancels, `isDragging()`.
@@ -71,6 +71,7 @@ Run `npm run lint` and `npm test` before calling a change done.
     hierarchy.ts    Tree layout (directions, row/column/grid children)
     network.ts      Force-directed layout (seeded, deterministic)
     manual.ts       Stored positions, grid fallback
+    activity.ts     Activity network: columns by depth along links, rows from the sources
   viewport.ts       Pan, zoom, fit
   drag.ts           Pointer-event dragging of nodes and the background
   tooltip.ts        The view's own tooltips
@@ -108,10 +109,10 @@ Run `npm run lint` and `npm test` before calling a change done.
 | **Tree edge** | The link from a node to its `parent`, drawn as an edge. Derived, not in `edges`. Styled by the edge style `tree` unless the node sets `parent_edge`. |
 | **Edge** | An extra link in `edges` (`from`, `to`), for example a dependency or a dotted-line report, on one link layer. Doesn't affect the hierarchy layout; pulls in a network layout when its layer is one of the layout's `links`. |
 | **Link layer** | A named set of links (`edge.layer`, default `links`). The tree edges are the built-in layer `tree`. Each layer has its own default style and visibility, and can be shown only in some layout types, so one graph can carry, for example, a WBS hierarchy plus a set of network links used when it's shown as a network. |
-| **Layout** | How a block places its nodes: `type` (`hierarchy`, `network`, `manual`) and options, given inline or by the name of a preset or a named layout in `layouts`. |
+| **Layout** | How a block places its nodes: `type` (`hierarchy`, `network`, `manual`, `activity_network`) and options, given inline or by the name of a preset or a named layout in `layouts`. |
 | **Block** | The unit a layout applies to. The **root block** holds the top-level nodes (no `parent`) and is laid out by `view.layout`. A node with its own `layout` starts a **sub-block**: its descendants, laid out by that layout. A block's members are its root's descendants down to, but not into, nested sub-blocks; a nested sub-block takes part in its outer block as one box (its root node with the whole sub-block's bounding box). Blocks nest to any depth. |
 | **Strict** | A block with `strict: true` keeps its layout's arrangement: its members can't be moved one by one, and their stored `offset` / `position` is ignored (kept in the data). Dragging any member drags the whole block. The root layout defaults to `strict: false`, a node's `layout` to `strict: true`. |
-| **Offset** | `{ x, y }`: a user move in a hierarchy block, relative to where the layout put the node. It applies to the node's subtree within the block, so moving a node carries its children along. |
+| **Offset** | `{ x, y }`: a user move in a hierarchy or activity network block, relative to where the layout put the node. It applies to the node's subtree within the block, so moving a node carries its children along. |
 | **Position** | `{ x, y }`: a node's frame center in a network or manual block, set by the user or by `freezeLayout`. |
 | **Frame** | The node's shape (`rect`, `octagon`, ...), with fill and stroke. Its size comes from the style or from the body. |
 | **Body** | The HTML inside the frame, from a template. Laid out in the shape's **content box**. |
@@ -134,8 +135,9 @@ A `layout` value is a type name, a preset name, a name from the data's `layouts`
 | `grid` | `{ type: "hierarchy", direction: "down", children: "grid", columns: 3 }` | Children in a grid under their parent. |
 | `network` | `{ type: "network" }` | Force-directed. |
 | `manual` | `{ type: "manual" }` | Only stored positions. |
+| `activity_network` | `{ type: "activity_network" }` | Activity (precedence) network: columns by depth along the links. |
 
-`type` alone (`"hierarchy"`) is the same as `tree`. **TBD:** more types later (`radial`, `layered` for DAGs, `grid` of unrelated nodes), and `GraphView.registerLayout(type, fn)` for host algorithms; the block design is meant to make both a matter of adding a function in `layout/`.
+`type` alone (`"hierarchy"`) is the same as `tree`. **TBD:** more types later (`radial`, `grid` of unrelated nodes), and `GraphView.registerLayout(type, fn)` for host algorithms; the block design is meant to make both a matter of adding a function in `layout/`.
 
 ### Hierarchy
 
@@ -181,6 +183,21 @@ Members with a `position` are fixed in the simulation; the rest are placed aroun
 ### Manual
 
 Members are drawn at their `position`. Members without one go in a grid to the right of the positioned ones, in data order, and get a position the first time the user drags them.
+
+### Activity network
+
+A grid of columns and rows, in `layout/activity.ts` (described for the default direction `right`). The links of the layout's `links` layers (default: every layer shown in this layout, as for a network; tree links run parent → child) order the members: a member's column is the length of the longest chain of links before it, so members without predecessors are in the first column. Rows come from a depth-first walk from those sources, in data order: each source starts a new row; a member is placed once all its predecessors are, on the first free row in its column at or below the highest row of its predecessors, so a chain stays on one row and branches open rows below it. A link that spans columns gets a **corridor**, like the dummy nodes of a layered layout: a row free in every column it passes, its source's row when that is free, else the first row below that is free there and in the source's column. Corridors are reserved when the walk reaches the link, like cells, so later members go around them, and a link's target counts the corridor's row (not its source's) as the row it comes from. Links that close a cycle are ignored (depth-first back edges, in data order). Columns are as wide as their widest box, rows as high as their highest, and each box is centered in its cell.
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `direction` | `right` | Where later columns go: `right`, `left`, `down`, `up`. |
+| `links` | all shown | The link layers whose links order the members. |
+| `level_gap` | `48` | Space between columns. |
+| `sibling_gap` | `16` | Space between rows. |
+| `routing` | `orthogonal` | Default routing of the edges whose deciding block this is (extra and tree edges). |
+| `strict` | see Strict | |
+
+User moves are `offset`s, as in a hierarchy (added after the layout, carrying the node's tree descendants in the block). Orthogonal edges are routed by `activityRoute` in `edges.ts`: out of the source's far side along its row, across in the gap `level_gap / 2` before the target's column, into the target's near side (edges into one target share the last stretch). The layout gives each forward link its gaps and corridor (`GraphLayout.activityLinks`, by `linkKey(from, to)`: `drop` and `turn` the middle of the gap after the source's column and before the target's, `corridor` across; relative to the source's or target's center), used while the nodes are where the layout put them. A link with a corridor drops into it in the gap after the source and runs along it. Then `spreadLanes` gives the turns (stretches across the rows) that run in the same gap and overlap their own lanes, spread around the middle of the gap at most 10 px apart; turns share a lane only where edges meet anyway: the first turns of edges from one node, or the last turns of edges into one node, on the same layer. Lanes are ordered so overlapping turns don't cross (for direction `right`): turns going down left of turns going up; of two going down, the one ending lower nearer the source and, on equal ends, the one starting higher nearer the target; going up the mirror image. Each turn goes right of every lane holding a turn it overlaps and doesn't share with. `drawEdges` routes every edge first, then spreads the lanes, then draws. An edge whose target isn't ahead of its source is routed as other edges.
 
 ### Nesting
 
@@ -294,7 +311,7 @@ Routing, in `edges.ts`:
 - **Tree edges with `orthogonal`** use the hierarchy's own geometry: for `row` and `grid` children a bus (down from the parent's bottom center to mid-gap, across, down to each child's top center). A row's bus stays where the layout put it (`TreeInfo.bus`, relative to the parent's frame center) when single children are moved by `offset`: a child moved away gets a longer drop, one moved closer pulls its own bus up to `level_gap / 4` above it, but never closer than `level_gap / 4` past the parent's box, labels included (`busMin`); for `column` children a spine along the indent; for hanging children (`both`, `left`, `right`) a spine down from the parent's bottom center, then across to the child's near side. These follow the direction.
 - **`straight`** and **`curved`** (a cubic Bézier) run between frame centers and end at the shapes' boundaries, so an octagon's edge stops at the octagon.
 - **`orthogonal` for other edges**: an elbow path between the facing sides of the two frames. **TBD:** obstacle avoidance; not in the first version.
-- Several edges between the same two nodes are spread apart (curved edges bow out alternately).
+- Several edges between the same two nodes are spread apart (curved edges bow out alternately). In an activity network, edges get **ports** instead (`activityPorts` in `edges.ts`): at each side of a node (out of a source, into a target) each layer's edges get their own point, and edges on one layer share theirs (they fan out or merge there), except several on one layer between the same two nodes. The points are ordered top to bottom (for direction `right`) by where their edges go (the mean of the other ends, relative to the node), ties by layer in the order first seen, so they don't cross; the point whose edges go straightest stays at the middle of the side (of equally straight ones going up, the last), the others 14 px apart, closer on a small node. `drawEdges` prepares every edge, gives the activity network edges their ports, routes, spreads the lanes, then draws.
 
 ### Link layers
 
@@ -313,7 +330,7 @@ link_layers: {
 | `text` | the name | Name in the built-in menu's layer list. |
 | `style` | none | Default edge style for the layer's edges. |
 | `visible` | `true` | Shown at all. Saved; `setLayerVisible()` and the menu change it. |
-| `layouts` | all | Layout types (`hierarchy`, `network`, `manual`) whose blocks show the layer. An edge is drawn when its layer is visible and shown in the layout of the block that holds both ends, or, for an edge between blocks, of their nearest common block. |
+| `layouts` | all | Layout types (`hierarchy`, `network`, `manual`, `activity_network`) whose blocks show the layer. An edge is drawn when its layer is visible and shown in the layout of the block that holds both ends, or, for an edge between blocks, of their nearest common block. |
 
 Hidden layers don't pull in a network unless the layout's `links` names them. The hierarchy layout always uses the parent links, whether `tree` is shown or not (**TBD:** a hierarchy built from another layer's links instead of `parent`). `layers.ts` holds these rules; the block tree gives each edge its deciding block.
 
@@ -334,7 +351,7 @@ Edges are drawn in `svg.grv-edges` under the nodes, one `g.grv-edge.grv-layer--<
 - **Initial viewport:** after `parse()` / `load()` the graph is fitted (`fit()`), unless `view.fit` is `false`, then it's at zoom 1 with the graph's top-left corner at the top-left.
 - **Pan and zoom:** drag the background to pan. The wheel scrolls (pans); Ctrl+wheel (and pinch) zooms around the pointer (`wheel: "scroll"`, the default; `wheel: "zoom"` makes the plain wheel zoom). `view.zoom` `{ min, max }` default `{ min: 0.1, max: 4 }`. Events: `viewport_changed`. With `controls`, buttons for zoom in, zoom out and fit (`.grv-zoom`), and the [built-in menu](#built-in-menu).
 - **Dragging nodes:** a press on a node that moves past 4 px drags it; released earlier it's a click.
-  - In a non-strict hierarchy block: the node and its subtree move; on drop the node's `offset` is updated (`node_moved`).
+  - In a non-strict hierarchy or activity network block: the node and its subtree move; on drop the node's `offset` is updated (`node_moved`).
   - In a non-strict network or manual block: the node moves; on drop its `position` is set, after a freeze per `freeze` (`node_moved`, `layout_frozen`).
   - In a strict block: the whole block moves; on drop its root's `offset` or `position` (in the outer block) is updated.
   - Multi-selection: dragging a selected node drags every selected node (each by its own rule; one `nodes_moved` event and one bulk save).
