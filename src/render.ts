@@ -3,7 +3,7 @@
  * and edges. The view calls `buildNodes` (write the DOM, then measure),
  * then the layout, then `place` and `drawEdges`.
  */
-import { activityPorts, activityRoute, spreadLanes, type Ports, type LaneEdge, anchoredRoute, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
+import { activityPorts, activityRoute, spreadLanes, type Ports, type LaneEdge, anchoredRoute, bendOrigin, bentRoute, isOrthogonal, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
 import { linkKey } from "./layout/activity";
 import type { Block, GraphLayout, NodeSize } from "./layout/index";
 import type { Layout } from "./layout/options";
@@ -107,6 +107,10 @@ export interface EdgeView {
   collapsed: boolean;
   /** Where the path starts and ends (on the outlines, before arrows). */
   ends: [Point, Point];
+  /** The path before it was shortened for arrows: its segments are what the segment handles move. */
+  path: Route;
+  /** Whether it runs through stored bends. */
+  bent: boolean;
 }
 
 /** Calls a template, logging failures (the caller falls back). */
@@ -163,7 +167,7 @@ export class Renderer {
   nodes = new Map<Id, NodeView>();
   edges: EdgeView[] = [];
   /** While an edge end is dragged: the anchors to draw that edge with instead of its own. */
-  preview: { id: Id | null; child?: Id; source_anchor?: Anchor | null; target_anchor?: Anchor | null } | null = null;
+  preview: { id: Id | null; child?: Id; source_anchor?: Anchor | null; target_anchor?: Anchor | null; bends?: Point[] | null } | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -335,19 +339,21 @@ export class Renderer {
     return sizes;
   }
 
-  /** Draws a handle on both ends of each selected edge (when `on`), for dragging the ends around their nodes. */
+  /**
+   * Draws a handle on both ends of each selected edge (when `on`), for dragging the ends around
+   * their nodes, and, on orthogonal edges, one in the middle of each segment, for moving it across.
+   */
   drawHandles(selected: (e: EdgeView) => boolean, on: boolean): void {
     this.handlesSvg.replaceChildren();
     if (!on) return;
     for (const e of this.edges) {
       if (e.collapsed || !selected(e)) continue;
-      e.ends.forEach((p, i) => {
+      const handle = (p: Point, className: string, r: number): SVGCircleElement => {
         const c = document.createElementNS(SVG, "circle");
-        c.classList.add("grv-edge-handle", "grv-control");
+        c.classList.add(className, "grv-control");
         c.setAttribute("cx", String(round(p.x)));
         c.setAttribute("cy", String(round(p.y)));
-        c.setAttribute("r", "5");
-        c.dataset.end = i === 0 ? "source" : "target";
+        c.setAttribute("r", String(r));
         if (e.id !== null) {
           c.dataset.id = String(e.id);
           c.dataset.idType = typeof e.id;
@@ -356,6 +362,21 @@ export class Renderer {
           c.dataset.treeType = typeof e.child;
         }
         this.handlesSvg.append(c);
+        return c;
+      };
+      if (e.routing === "orthogonal" && isOrthogonal(e.path)) {
+        const pts = e.path.points;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const [p, q] = [pts[i], pts[i + 1]];
+          // Not on short segments, where the dot would sit on an end handle.
+          if (Math.hypot(q.x - p.x, q.y - p.y) < 24) continue;
+          const c = handle({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, "grv-segment-handle", 4);
+          c.dataset.segment = String(i);
+          c.classList.add(Math.abs(p.x - q.x) < Math.abs(p.y - q.y) ? "grv-segment-handle--vertical" : "grv-segment-handle--horizontal");
+        }
+      }
+      e.ends.forEach((p, i) => {
+        handle(p, "grv-edge-handle", 5).dataset.end = i === 0 ? "source" : "target";
       });
     }
   }
@@ -440,7 +461,7 @@ export class Renderer {
       list.push(p);
     }
     // First what decides each route, so activity network edges can get their ports (one per layer at each side of a node).
-    type Prepared = { p: Planned; a: Frame; b: Frame; bow: number; info: ReturnType<GraphLayout["treeInfo"]["get"]>; block: Block; activity: Layout | null; routing: Routing; sourceAnchor?: Anchor; targetAnchor?: Anchor; anchored: boolean };
+    type Prepared = { p: Planned; a: Frame; b: Frame; bow: number; info: ReturnType<GraphLayout["treeInfo"]["get"]>; block: Block; activity: Layout | null; routing: Routing; sourceAnchor?: Anchor; targetAnchor?: Anchor; anchored: boolean; bends?: Point[] };
     const prepared: Prepared[] = [];
     for (const p of planned) {
       const a = this.frame(layout, p.from, extra);
@@ -458,21 +479,27 @@ export class Renderer {
       // Anchored ends (stored, or being dragged); not on an edge redrawn to a collapsed ancestor.
       const own = p.id === null ? (p.item as NodeData).parent_edge : (p.item as EdgeData);
       const pv = this.preview && (p.id !== null ? this.preview.id === p.id : this.preview.id === null && this.preview.child === p.child) ? this.preview : null;
-      const pick = (key: "source_anchor" | "target_anchor"): Anchor | undefined =>
-        p.collapsed ? undefined : pv && key in pv ? (pv[key] ?? undefined) : own?.[key];
+      const pick = <K extends "source_anchor" | "target_anchor" | "bends">(key: K): NonNullable<NonNullable<typeof own>[K]> | undefined =>
+        (p.collapsed ? undefined : pv && key in pv ? (pv[key] ?? undefined) : (own?.[key] ?? undefined)) as NonNullable<NonNullable<typeof own>[K]> | undefined;
       const sourceAnchor = pick("source_anchor");
       const targetAnchor = pick("target_anchor");
-      const anchored = sourceAnchor !== undefined || targetAnchor !== undefined;
-      prepared.push({ p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored });
+      // Stored bends, in graph coordinates; only orthogonal edges run through them.
+      const stored = routing === "orthogonal" ? pick("bends") : undefined;
+      const origin = bendOrigin(a, b);
+      const bends = stored?.length ? stored.map((q) => ({ x: origin.x + q.x, y: origin.y + q.y })) : undefined;
+      const anchored = sourceAnchor !== undefined || targetAnchor !== undefined || bends !== undefined;
+      prepared.push({ p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored, bends });
     }
     const ported = prepared.filter((x) => !x.anchored && x.activity && x.routing === "orthogonal");
     const ports = new Map<Planned, Ports>();
     activityPorts(ported.map((x) => ({ from: x.p.from, to: x.p.to, layer: x.p.layer, a: x.a, b: x.b, direction: x.activity!.direction }))).forEach((pt, i) => ports.set(ported[i].p, pt));
     // Routes next, so the turns of activity network edges can be spread into lanes before drawing.
-    const routed: { p: Planned; r: Route; routing: Routing; lanes?: Omit<LaneEdge, "route"> }[] = [];
-    for (const { p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored } of prepared) {
+    const routed: { p: Planned; r: Route; routing: Routing; bent: boolean; lanes?: Omit<LaneEdge, "route"> }[] = [];
+    for (const { p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored, bends } of prepared) {
       const among = !anchored && activity && routing === "orthogonal" ? activityRoute(a, b, activity.direction, activity.levelGap, layout.activityLinks.get(linkKey(p.from, p.to)), ports.get(p)) : null;
-      let r: Route = anchored
+      let r: Route = bends
+        ? bentRoute(a, b, bends, sourceAnchor, targetAnchor)
+        : anchored
         ? anchoredRoute(a, b, routing, sourceAnchor, targetAnchor)
         : info && routing === "orthogonal" && p.id === null
           ? treeRoute(a, b, info, !!info.assistants?.has(p.to))
@@ -481,11 +508,11 @@ export class Renderer {
         // The bus starts on the parent's outline, not its bounding box.
         r = clipStart(r, a);
       }
-      routed.push({ p, r, routing, lanes: among && activity ? { from: p.from, to: p.to, layer: p.layer, direction: activity.direction, gap: activity.levelGap, group: block.index } : undefined });
+      routed.push({ p, r, routing, bent: bends !== undefined, lanes: among && activity ? { from: p.from, to: p.to, layer: p.layer, direction: activity.direction, gap: activity.levelGap, group: block.index } : undefined });
     }
     const laned = routed.filter((x) => x.lanes);
     spreadLanes(laned.map((x) => ({ ...x.lanes!, route: x.r }))).forEach((r, i) => (laned[i].r = r));
-    for (const { p, r: routedR, routing } of routed) {
+    for (const { p, r: routedR, routing, bent } of routed) {
       let r = routedR;
       const strokeWidth = num(p.style.stroke_width, 1.5);
       const size = arrowSize(strokeWidth);
@@ -531,7 +558,7 @@ export class Renderer {
         }
       }
       this.edgesSvg.append(g);
-      const view: EdgeView = { id: p.id, child: p.child, from: p.from, to: p.to, layer: p.layer, el: g, route: r, style: p.style, routing, collapsed: p.collapsed, ends: [start.tip, end.tip] };
+      const view: EdgeView = { id: p.id, child: p.child, from: p.from, to: p.to, layer: p.layer, el: g, route: r, style: p.style, routing, collapsed: p.collapsed, ends: [start.tip, end.tip], path: routedR, bent };
       if (p.text) {
         const label = div("grv-edge-label");
         label.innerHTML = safe(() => fillTemplate(p.text!, p.item), "edge label") ?? escapeHtml(p.text);

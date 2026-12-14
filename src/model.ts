@@ -29,7 +29,7 @@ export class GraphError extends Error {
 const invalid = (message: string) => new GraphError("invalid", message);
 
 export const KNOWN_NODE_FIELDS = new Set(["id", "text", "parent", "style", "template", "labels", "layout", "arrange", "assistant", "collapsed", "offset", "position", "draggable", "parent_edge", "tooltip"]);
-export const KNOWN_EDGE_FIELDS = new Set(["id", "from", "to", "layer", "text", "style", "tooltip", "source_anchor", "target_anchor"]);
+export const KNOWN_EDGE_FIELDS = new Set(["id", "from", "to", "layer", "text", "style", "tooltip", "source_anchor", "target_anchor", "bends"]);
 const VIEW_FIELDS = new Set(["id", "name", "layout", "template", "labels", "node_style", "edge_style", "labels_in_layout", "collapsible", "reparent", "selection", "fit", "edge_handles", "node_defaults", "height", "zoom"]);
 
 export const TREE_LAYER = "tree";
@@ -54,6 +54,8 @@ function checkAnchors(item: { source_anchor?: unknown; target_anchor?: unknown }
       Number.isFinite(a.x) && Number.isFinite(a.y) && Math.abs(a.x) <= 1 && Math.abs(a.y) <= 1 && (a.x !== 0 || a.y !== 0);
     if (!ok) throw invalid(`${where}: ${key} must be { x, y } with numbers from -1 to 1, not both 0`);
   }
+  const bends = (item as { bends?: unknown }).bends;
+  if (bends !== undefined && (!Array.isArray(bends) || !bends.every(isPoint))) throw invalid(`${where}: bends must be a list of { x, y } with numbers`);
 }
 
 const isPoint = (v: unknown): v is Point =>

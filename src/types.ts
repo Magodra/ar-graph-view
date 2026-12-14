@@ -80,6 +80,11 @@ export interface ParentEdgeData {
   source_anchor?: Anchor;
   /** Where the link reaches the node. */
   target_anchor?: Anchor;
+  /**
+   * Corners an orthogonal edge runs through (set by moving its segments), relative to the middle
+   * between the two nodes' frame centers, so they move along with the nodes. Other routings ignore them.
+   */
+  bends?: Point[];
 }
 
 export interface NodeData {
@@ -115,6 +120,11 @@ export interface EdgeData {
   /** Where the edge leaves `from` and reaches `to`; default: facing the other end. */
   source_anchor?: Anchor;
   target_anchor?: Anchor;
+  /**
+   * Corners an orthogonal edge runs through (set by moving its segments), relative to the middle
+   * between the two nodes' frame centers, so they move along with the nodes. Other routings ignore them.
+   */
+  bends?: Point[];
   [key: string]: unknown;
 }
 

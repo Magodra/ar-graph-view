@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - editing edges</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+</head>
+<body>
+    <h1>Editing edges</h1>
+    <p>A release process in a <code>manual</code> layout (nodes stay where they are while edges change), with three link layers: <b>Flow</b> (the default layer <code>links</code>), <b>Dependencies</b> and <b>Information</b>, each with its own style.</p>
+    <p><b>Adding:</b> select a node, pick a layer and press <b>Link from selected</b> (<code>startLink</code>), then click the target node; Escape cancels. The built-in node menu (⋯ or right-click) has the same <b>Link</b> item. <b>Editing:</b> click an edge to select it (Ctrl+Click for more), then change it below: every field calls <code>updateEdge</code>, and its style fields go into the edge's inline style, after its named style, so they win. <b>Reverse</b> swaps <code>from</code> and <code>to</code> (and the anchors). With <b>Edge handles</b> on (<code>view.edge_handles</code>), a selected edge shows circles: drag one at an end around its node to choose where the edge attaches, double-click it to reset that end. An elbow (orthogonal) edge also has a small dot in the middle of each segment: drag it to move that segment across (an end segment slides along its node's side); the path's corners are stored as the edge's <code>bends</code>, relative to the middle between its two nodes, so they move along with the nodes. Double-click a dot, or press <b>Reset route</b>, to route the edge automatically again. Right-click an edge for the built-in edge menu (edit text, move to layer, delete).</p>
+    <p class="controls">
+        <label>Layer <select id="link_layer"></select></label>
+        <button id="link_start" disabled>Link from selected</button>
+        <label><input type="checkbox" id="handles" checked> Edge handles</label>
+        <span id="status"></span>
+    </p>
+    <p class="controls">
+        <label>Text <input type="text" id="edge_text" size="16" disabled></label>
+        <label>Layer <select id="edge_layer" disabled></select></label>
+        <label>Connection
+            <select id="edge_routing" disabled>
+                <option value="straight">Straight</option>
+                <option value="orthogonal">Elbow</option>
+                <option value="curved">Curved</option>
+            </select>
+        </label>
+        <label>Line
+            <select id="edge_dash" disabled>
+                <option value="solid">Solid</option>
+                <option value="dashed">Dashed</option>
+                <option value="dotted">Dotted</option>
+            </select>
+        </label>
+        <label>Color <input type="color" id="edge_stroke" disabled></label>
+        <label>Width <input type="range" id="edge_width" min="1" max="6" step="0.5" disabled></label>
+        <label>Start
+            <select id="edge_source_arrow" class="arrow" disabled></select>
+        </label>
+        <label>End
+            <select id="edge_target_arrow" class="arrow" disabled></select>
+        </label>
+        <button id="edge_reverse" disabled>Reverse</button>
+        <button id="edge_reset" disabled>Reset style</button>
+        <button id="edge_route" disabled>Reset route</button>
+        <button id="edge_delete" disabled>Delete</button>
+    </p>
+    <div id="graph_here" style="height: 520px;"></div>
+    <h2>Events</h2>
+    <pre id="log"></pre>
+    <script>
+        graph.init("graph_here", { controls: true });
+
+        graph.parse({
+            view: {
+                name: "Release process",
+                layout: "manual",
+                edge_handles: true,
+                node_style: "step"
+            },
+            styles: {
+                nodes: {
+                    step:     { shape: "rounded", width: 130, fill: "#ddf4ff", stroke: "#0969da" },
+                    decision: { shape: "diamond", width: 160, height: 90, fill: "#fff8c5", stroke: "#9a6700" },
+                    doc:      { shape: "rect", width: 120, fill: "#f6f8fa", stroke: "#8c959f", dash: "dashed" }
+                },
+                edges: {
+                    flow:       { stroke: "#57606a", stroke_width: 2, routing: "orthogonal", target_arrow: "arrow" },
+                    dependency: { stroke: "#cf222e", dash: "dashed", routing: "curved", target_arrow: "open" },
+                    info:       { stroke: "#8250df", dash: "dotted", routing: "straight", source_arrow: "circle", target_arrow: "none" }
+                }
+            },
+            link_layers: {
+                links:   { text: "Flow", style: "flow" },
+                depends: { text: "Dependencies", style: "dependency" },
+                informs: { text: "Information", style: "info" }
+            },
+            nodes: [
+                { id: "plan",    text: "Plan release",   position: { x: 90,  y: 80 } },
+                { id: "build",   text: "Build",          position: { x: 290, y: 80 } },
+                { id: "test",    text: "Test",           position: { x: 490, y: 80 } },
+                { id: "ok",      text: "Tests pass?",    style: "decision", position: { x: 690, y: 80 } },
+                { id: "deploy",  text: "Deploy",         position: { x: 890, y: 80 } },
+                { id: "fix",     text: "Fix defects",    position: { x: 490, y: 230 } },
+                { id: "notes",   text: "Release notes",  style: "doc", position: { x: 290, y: 330 } },
+                { id: "docs",    text: "User docs",      style: "doc", position: { x: 690, y: 330 } },
+                { id: "support", text: "Brief support",  position: { x: 890, y: 330 } }
+            ],
+            edges: [
+                { id: "f1", from: "plan", to: "build" },
+                { id: "f2", from: "build", to: "test" },
+                { id: "f3", from: "test", to: "ok" },
+                { id: "f4", from: "ok", to: "deploy", text: "yes" },
+                { id: "f5", from: "ok", to: "fix", text: "no" },
+                { id: "f6", from: "fix", to: "build" },
+                { id: "d1", from: "notes", to: "deploy", layer: "depends", text: "needed for" },
+                { id: "i1", from: "plan", to: "notes", layer: "informs" },
+                { id: "i2", from: "docs", to: "support", layer: "informs", text: "input" }
+            ]
+        });
+
+        const $ = (id) => document.getElementById(id);
+        const ARROWS = ["none", "arrow", "open", "diamond", "open_diamond", "circle", "bar"];
+        const editLayers = () => graph.getLayers().filter((l) => l.name !== "tree");
+        const fillOptions = (select, entries) => {
+            select.replaceChildren(...entries.map(([value, text]) => new Option(text, value)));
+        };
+        fillOptions($("link_layer"), editLayers().map((l) => [l.name, l.text]));
+        fillOptions($("edge_layer"), editLayers().map((l) => [l.name, l.text]));
+        for (const select of document.querySelectorAll("select.arrow")) fillOptions(select, ARROWS.map((a) => [a, a.replace("_", " ")]));
+
+        // Adding: link from the one selected node, on the chosen layer.
+        let selectedNode = null;
+        graph.attachEvent("onNodeSelected", (ids) => {
+            selectedNode = ids.length === 1 ? ids[0] : null;
+            $("link_start").disabled = selectedNode === null;
+        });
+        $("link_start").addEventListener("click", () => {
+            if (selectedNode !== null) graph.startLink(selectedNode, $("link_layer").value);
+        });
+        $("handles").addEventListener("change", (e) => void graph.updateView({ edge_handles: e.target.checked }));
+
+        // Editing: every selected edge, through updateEdge.
+        const editors = ["edge_text", "edge_layer", "edge_routing", "edge_dash", "edge_stroke", "edge_width",
+            "edge_source_arrow", "edge_target_arrow", "edge_reverse", "edge_reset", "edge_route", "edge_delete"].map($);
+        const selected = () => graph.getSelectedEdges();
+        // The style as a list of parts: named styles (strings) and inline objects.
+        const parts = (style) => (style === undefined || style === null ? [] : Array.isArray(style) ? [...style] : [style]);
+        const fromParts = (list) => (list.length === 0 ? null : list.length === 1 ? list[0] : list);
+        // Sets one property in the edge's inline style (after its named styles, so it wins).
+        const setStyle = (id, key, value) => {
+            const list = parts(graph.getEdge(id).style);
+            const last = list[list.length - 1];
+            if (last && typeof last === "object") list[list.length - 1] = { ...last, [key]: value };
+            else list.push({ [key]: value });
+            return graph.updateEdge(id, { style: fromParts(list) });
+        };
+        const resetStyle = (id) => {
+            const list = parts(graph.getEdge(id).style).filter((p) => typeof p === "string");
+            return graph.updateEdge(id, { style: fromParts(list) });
+        };
+        const reverse = (id) => {
+            const edge = graph.getEdge(id);
+            return graph.updateEdge(id, {
+                from: edge.to, to: edge.from,
+                source_anchor: edge.target_anchor ?? null, target_anchor: edge.source_anchor ?? null,
+                // Bends are relative to the middle between the nodes, so they stay where they are; reversed in order.
+                bends: edge.bends ? [...edge.bends].reverse() : null
+            });
+        };
+        const report = (error) => { $("status").textContent = error.message; };
+        const applyToSelected = (change) => {
+            for (const id of selected()) change(id).catch(report);
+            showEdges();
+        };
+
+        // Shows one value when every selected edge agrees, nothing chosen when they differ.
+        const showValue = (input, values) => {
+            const set = new Set(values);
+            if (input instanceof HTMLSelectElement) {
+                if (set.size === 1) input.value = [...set][0];
+                else input.selectedIndex = -1;
+            } else {
+                input.value = set.size === 1 ? [...set][0] : input.type === "text" ? "" : input.value;
+            }
+        };
+        const toHex = (color) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color : "#57606a");
+        const showEdges = () => {
+            const ids = selected();
+            const edges = ids.map((id) => graph.getEdge(id)).filter(Boolean);
+            const drawn = ids.map((id) => graph.getEdgeStyle(id)).filter(Boolean);
+            for (const el of editors) el.disabled = edges.length === 0;
+            $("edge_text").disabled = edges.length !== 1;
+            showValue($("edge_text"), edges.map((e) => e.text ?? ""));
+            showValue($("edge_layer"), edges.map((e) => e.layer ?? "links"));
+            showValue($("edge_routing"), drawn.map((d) => d.routing));
+            showValue($("edge_dash"), drawn.map((d) => d.dash));
+            showValue($("edge_stroke"), drawn.map((d) => toHex(d.stroke)));
+            showValue($("edge_width"), drawn.map((d) => String(d.stroke_width ?? 1.5)));
+            showValue($("edge_source_arrow"), drawn.map((d) => d.source_arrow ?? "none"));
+            showValue($("edge_target_arrow"), drawn.map((d) => d.target_arrow ?? "arrow"));
+            $("status").textContent = edges.length ? `${edges.length} edge${edges.length > 1 ? "s" : ""} selected` : "";
+        };
+        graph.attachEvent("onEdgeSelected", showEdges);
+        graph.attachEvent("onNodeSelected", showEdges);
+        // Changes from the built-in edge menu or the handles: keep the editor in step.
+        graph.on("edge_updated", () => {
+            if (document.activeElement !== $("edge_text")) showEdges();
+        });
+
+        $("edge_text").addEventListener("input", (e) => {
+            const [id] = selected();
+            if (id !== undefined) graph.updateEdge(id, { text: e.target.value || null }).catch(report);
+        });
+        // Each control's value is read once: saving the first edge refreshes the controls (edge_updated).
+        $("edge_layer").addEventListener("change", (e) => {
+            const layer = e.target.value === "links" ? null : e.target.value;
+            applyToSelected((id) => graph.updateEdge(id, { layer }));
+        });
+        for (const [input, key, read] of [
+            ["edge_routing", "routing", (v) => v],
+            ["edge_dash", "dash", (v) => v],
+            ["edge_stroke", "stroke", (v) => v],
+            ["edge_width", "stroke_width", Number],
+            ["edge_source_arrow", "source_arrow", (v) => v],
+            ["edge_target_arrow", "target_arrow", (v) => v]
+        ]) {
+            $(input).addEventListener("change", (e) => {
+                const value = read(e.target.value);
+                applyToSelected((id) => setStyle(id, key, value));
+            });
+        }
+        $("edge_reverse").addEventListener("click", () => applyToSelected(reverse));
+        $("edge_reset").addEventListener("click", () => applyToSelected(resetStyle));
+        $("edge_route").addEventListener("click", () =>
+            applyToSelected((id) => graph.updateEdge(id, { bends: null, source_anchor: null, target_anchor: null })));
+        $("edge_delete").addEventListener("click", () => applyToSelected((id) => graph.removeEdge(id)));
+
+        // Event log.
+        const log = (text) => { $("log").textContent = `${text}\n${$("log").textContent}`; };
+        for (const name of ["edge_added", "edge_updated", "edge_removed"]) {
+            graph.on(name, (e) => log(`${name} ${JSON.stringify(e.edge_id)}: ${JSON.stringify(e.edge)}`));
+        }
+    </script>
+</body>
+</html>

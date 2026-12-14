@@ -5,7 +5,12 @@ All notable changes to `ar-graph-view`. The format follows [Keep a Changelog](ht
 
 ## Unreleased
 
-### Changed
+### Added
+
+- **Moving edge segments.** With `view.edge_handles`, a selected elbow (`orthogonal`) edge, extra or tree, shows a dot in the middle of each segment: drag it to move the segment across (an end segment slides along its node's side), double-click it to route the edge automatically again. The path's corners are stored as the edge's new `bends` field (`parent_edge.bends` for tree edges), relative to the middle between its two nodes, so the route moves along when the layout moves them. Events `dragging_started` / `dragging_ended` with `kind: "edge_segment"`. In `examples/edges.html` and `examples/org-chart.html`.
+- **Editing edges example** (`examples/edges.html`): links from the selected node on a chosen layer (`startLink`), and an editor for the selected edges: text, layer, connection, line style, color, width, start and end arrows, reverse, reset and delete, all through `updateEdge` / `removeEdge`; edge ends dragged around the nodes; an event log.
+
+### 0.2.0
 
 - **Editing keys follow the node menu.** Tab, Enter, F2 and Delete do nothing when `templates.node_menu` removed or disabled their item (`add_child`, `add_sibling_after`, `rename`, `delete`). Before, Enter still added a sibling and Delete still deleted a node whose menu had no Delete.
 - **Work breakdown structure example:** a switch between adding children only (Add sibling and Add node disabled with `node_menu` and `view_menu`) and children and siblings. New nodes get the `wbs` body template and the style of their level: a child of the project is a phase, deeper ones are work packages.

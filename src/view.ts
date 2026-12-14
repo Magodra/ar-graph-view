@@ -8,7 +8,7 @@
  */
 import { ApiError, RestClient } from "./api";
 import { DRAG_THRESHOLD, DragController, isControlTarget, type ClickKind, type NodeDrag } from "./drag";
-import { anchorToward } from "./edges";
+import { anchorToward, bendOrigin, moveSegment } from "./edges";
 import { dragUnit, layoutGraph, type Block, type BlockTree, type GraphLayout } from "./layout/index";
 import { Menu, type ControlsOptions, type MenuTexts, type NewNodeContext } from "./menu";
 import {
@@ -80,8 +80,8 @@ export interface GraphEvents {
   layout_reset: { node_id: Id | null; nodes: Id[] };
   layout_frozen: { node_id: Id | null; nodes: Id[] };
   viewport_changed: ViewportState;
-  dragging_started: { kind: "node" | "pan" | "edge_end"; node_id: Id | null };
-  dragging_ended: { kind: "node" | "pan" | "edge_end"; node_id: Id | null; dropped: boolean };
+  dragging_started: { kind: "node" | "pan" | "edge_end" | "edge_segment"; node_id: Id | null };
+  dragging_ended: { kind: "node" | "pan" | "edge_end" | "edge_segment"; node_id: Id | null; dropped: boolean };
   save_failed: { action: SaveAction; node_id?: Id; edge_id?: Id; error: unknown };
 }
 
@@ -223,6 +223,13 @@ export class GraphView {
     this.listen(this.renderer.stage, "click", (e) => this.controlClick(e));
     this.listen(this.renderer.stage, "pointerdown", (e) => this.handleDown(e));
     this.listen(this.renderer.stage, "dblclick", (e) => {
+      const segment = (e.target as Element | null)?.closest?.(".grv-segment-handle");
+      if (segment) {
+        // Double-click on a segment handle: the edge is routed automatically again.
+        const edge = this.segmentInfo(segment);
+        if (edge) void this.saveEdgeRoute(edge, { bends: null }).catch(() => {});
+        return;
+      }
       const handle = (e.target as Element | null)?.closest?.(".grv-edge-handle");
       if (handle) {
         // Double-click on a handle: that end faces the other end again.
@@ -1001,7 +1008,7 @@ export class GraphView {
 
   /** Whether the user is dragging a node or panning right now. */
   isDragging(): boolean {
-    return this.drag.isDragging() || this.endDrag !== null;
+    return this.drag.isDragging() || this.endDrag !== null || this.segmentDrag !== null;
   }
 
   // -- Edge end handles -------------------------------------------------------
@@ -1027,6 +1034,11 @@ export class GraphView {
   }
 
   private handleDown(e: PointerEvent): void {
+    const segment = (e.target as Element | null)?.closest?.(".grv-segment-handle");
+    if (segment) {
+      this.segmentDown(e, segment);
+      return;
+    }
     const handle = (e.target as Element | null)?.closest?.(".grv-edge-handle");
     if (!handle || e.button !== 0 || this.endDrag || !this.layout) return;
     const end = this.handleInfo(handle);
@@ -1085,10 +1097,100 @@ export class GraphView {
 
   /** Stores where an edge end sits on its node (`null`: facing the other end again). */
   private saveAnchor(end: EdgeEnd, anchor: Anchor | null): Promise<boolean> {
-    if (end.id !== null) return this.updateEdge(end.id, { [end.key]: anchor });
-    const { [end.key]: _old, ...rest } = this.model!.byId.get(end.child!)?.parent_edge ?? {};
-    const parentEdge = anchor ? { ...rest, [end.key]: anchor } : rest;
-    return this.updateNode(end.child!, { parent_edge: Object.keys(parentEdge).length ? parentEdge : null });
+    return this.saveEdgeRoute(end, { [end.key]: anchor });
+  }
+
+  /** Stores route fields (anchors, bends) of an extra edge, or of a tree edge in its child's `parent_edge`; `null` clears one. */
+  private saveEdgeRoute(edge: { id: Id | null; child?: Id }, patch: Record<string, unknown>): Promise<boolean> {
+    if (edge.id !== null) return this.updateEdge(edge.id, patch);
+    const parentEdge: Record<string, unknown> = { ...this.model!.byId.get(edge.child!)?.parent_edge };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete parentEdge[key];
+      else parentEdge[key] = value;
+    }
+    return this.updateNode(edge.child!, { parent_edge: Object.keys(parentEdge).length ? parentEdge : null });
+  }
+
+  /** The drawn edge a segment handle belongs to. */
+  private segmentInfo(el: Element): EdgeView | null {
+    const id = idOf(el);
+    const child = id === null ? treeIdOf(el) : null;
+    return this.renderer.edges.find((v) => (id !== null ? v.id === id : v.id === null && v.child === child)) ?? null;
+  }
+
+  /** The segment being dragged by its handle. */
+  private segmentDrag: { stop: () => void } | null = null;
+
+  /**
+   * Drags a segment of an orthogonal edge across (a vertical one sideways, a horizontal one up
+   * or down). The edge's corners become its `bends`; moving an end segment frees that end's anchor.
+   */
+  private segmentDown(e: PointerEvent, el: Element): void {
+    if (e.button !== 0 || this.segmentDrag || this.endDrag || !this.layout) return;
+    const view = this.segmentInfo(el);
+    const index = Number((el as SVGElement).dataset.segment);
+    if (!view || view.path.kind !== "poly" || !Number.isInteger(index)) return;
+    const points = view.path.points;
+    if (index < 0 || index + 1 >= points.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const vertical = Math.abs(points[index].x - points[index + 1].x) < Math.abs(points[index].y - points[index + 1].y);
+    const startAt = this.viewport.toGraph(e.clientX, e.clientY);
+    const nodeId = view.id === null ? view.child! : view.from;
+    // Moving an end segment moves where that end leaves its node, so its anchor goes.
+    const freed: Record<string, null> = {};
+    if (index === 0) freed.source_anchor = null;
+    if (index + 2 === points.length) freed.target_anchor = null;
+    let moved = false;
+    let bends: Point[] | null = null;
+    const compute = (ev: PointerEvent): Point[] | null => {
+      const layout = this.layout;
+      const a = layout && this.renderer.frame(layout, view.from);
+      const b = layout && this.renderer.frame(layout, view.to);
+      if (!a || !b) return null;
+      const at = this.viewport.toGraph(ev.clientX, ev.clientY);
+      const by = vertical ? at.x - startAt.x : at.y - startAt.y;
+      const origin = bendOrigin(a, b);
+      const r = (v: number) => Math.round(v * 10) / 10 || 0;
+      return moveSegment(points, index, by).map((p) => ({ x: r(p.x - origin.x), y: r(p.y - origin.y) }));
+    };
+    const move = (ev: PointerEvent) => {
+      if (!this.layout) return;
+      if (!moved) {
+        if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < DRAG_THRESHOLD) return;
+        moved = true;
+        this.emit("dragging_started", { kind: "edge_segment", node_id: nodeId });
+      }
+      bends = compute(ev);
+      if (!bends) return;
+      this.renderer.preview = { id: view.id, child: view.child, ...freed, bends };
+      this.renderer.drawEdges(this.ctx(), this.layout);
+    };
+    const finish = (save: boolean) => {
+      this.segmentDrag?.stop();
+      this.segmentDrag = null;
+      this.renderer.preview = null;
+      if (!moved) return;
+      if (save && bends) void this.saveEdgeRoute(view, { ...freed, bends }).catch(() => {});
+      else if (this.layout) this.renderer.drawEdges(this.ctx(), this.layout);
+      this.emit("dragging_ended", { kind: "edge_segment", node_id: nodeId, dropped: save && !!bends });
+    };
+    const up = () => finish(true);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") finish(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("keydown", key);
+    this.segmentDrag = {
+      stop: () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        window.removeEventListener("keydown", key);
+      },
+    };
   }
 
   // -- View settings ------------------------------------------------------------

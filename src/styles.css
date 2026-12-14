@@ -110,6 +110,28 @@
   fill: var(--grv-selected);
 }
 
+/* Moves a segment of an orthogonal edge across: a vertical segment sideways, a horizontal one up or down. */
+.grv-segment-handle {
+  pointer-events: all;
+  fill: var(--grv-selected);
+  stroke: var(--grv-bg);
+  stroke-width: 1.5px;
+  touch-action: none;
+}
+
+.grv-segment-handle--vertical {
+  cursor: ew-resize;
+}
+
+.grv-segment-handle--horizontal {
+  cursor: ns-resize;
+}
+
+.grv-segment-handle:hover {
+  stroke: var(--grv-selected);
+  stroke-width: 3px;
+}
+
 .grv-edge-hit {
   fill: none;
   stroke: transparent;

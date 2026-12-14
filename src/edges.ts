@@ -150,6 +150,114 @@ export function elbow(a: Point, da: Point, b: Point, db: Point): Point[] {
   return tidy(points);
 }
 
+/** The point bends are stored relative to: the middle between the two frames' centers. */
+export const bendOrigin = (a: Frame, b: Frame): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+/** Whether `p` lies across a frame's width (`vertical`: above or below it) or height (beside it). */
+const within = (f: Frame, p: Point, vertical: boolean) => (vertical ? Math.abs(p.x - f.x) <= f.width / 2 : Math.abs(p.y - f.y) <= f.height / 2);
+
+/**
+ * Where a line across the frame at `c` (an x for a top or bottom side, a y for a left or right
+ * side) leaves its outline, on the side `sign` (+1: bottom or right). `c` is kept a little
+ * inside the frame, so the line meets the outline.
+ */
+export function sidePoint(f: Frame, vertical: boolean, sign: number, c: number): Point {
+  const half = vertical ? f.width / 2 : f.height / 2;
+  const center = vertical ? f.x : f.y;
+  const margin = Math.min(10, half / 2);
+  const u = Math.max(-half + margin, Math.min(half - margin, c - center));
+  const s = sign >= 0 ? 1 : -1;
+  if (f.shape.name === "rect") return vertical ? { x: f.x + u, y: f.y + (s * f.height) / 2 } : { x: f.x + (s * f.width) / 2, y: f.y + u };
+  // Other shapes: the ray from the center whose outline point is at `u` across, by bisection
+  // over its angle from straight out of the side (-90° to 90°); exact for convex outlines.
+  let lo = -Math.PI / 2;
+  let hi = Math.PI / 2;
+  let p = { x: 0, y: 0 };
+  for (let i = 0; i < 30; i++) {
+    const phi = (lo + hi) / 2;
+    p = vertical
+      ? f.shape.boundary(f.width, f.height, Math.sin(phi) * f.width, s * Math.cos(phi) * f.height)
+      : f.shape.boundary(f.width, f.height, s * Math.cos(phi) * f.width, Math.sin(phi) * f.height);
+    if ((vertical ? p.x : p.y) < u) lo = phi;
+    else hi = phi;
+  }
+  return vertical ? { x: f.x + u, y: f.y + p.y } : { x: f.x + p.x, y: f.y + u };
+}
+
+/** Orthogonal points from `start`, leaving along `dir`, to `to`: a corner, or a step out first when `to` is behind. */
+function connect(start: Point, dir: Point, to: Point): Point[] {
+  const h = dir.x !== 0;
+  const ahead = h ? (to.x - start.x) * dir.x : (to.y - start.y) * dir.y;
+  const aligned = h ? Math.abs(to.y - start.y) < 1e-6 : Math.abs(to.x - start.x) < 1e-6;
+  if (ahead >= STUB || (aligned && ahead > 0)) return [start, h ? { x: to.x, y: start.y } : { x: start.x, y: to.y }, to];
+  const s1 = { x: start.x + dir.x * STUB, y: start.y + dir.y * STUB };
+  return [start, s1, h ? { x: s1.x, y: to.y } : { x: to.x, y: s1.y }, to];
+}
+
+/**
+ * Where an edge end leaves its frame towards the first bend `p` (the next bend `q` says which
+ * way the path turns there): the start point and its direction out of the frame. Anchored ends
+ * leave from the anchor, square to its side. Otherwise the end segment is square to the next one
+ * (perpendicular to `p → q`), or, with a single bend, runs across the frame's width when `p` is
+ * above or below it, else across its height; it leaves from the side facing `p`, lined up with it.
+ */
+function bentEnd(f: Frame, p: Point, q: Point | undefined, anchor?: Anchor): { start: Point; dir: Point } {
+  if (anchor) {
+    const h = horizontal(anchor);
+    return { start: anchorPoint(f, anchor), dir: h ? { x: Math.sign(anchor.x) || 1, y: 0 } : { x: 0, y: Math.sign(anchor.y) || 1 } };
+  }
+  let vertical: boolean;
+  if (q && (Math.abs(q.x - p.x) > 1e-6 || Math.abs(q.y - p.y) > 1e-6)) vertical = Math.abs(q.x - p.x) > Math.abs(q.y - p.y);
+  else vertical = within(f, p, true) || !within(f, p, false);
+  const sign = vertical ? Math.sign(p.y - f.y) || 1 : Math.sign(p.x - f.x) || 1;
+  const start = sidePoint(f, vertical, sign, vertical ? p.x : p.y);
+  return { start, dir: vertical ? { x: 0, y: sign } : { x: sign, y: 0 } };
+}
+
+/**
+ * An orthogonal edge through stored bends (`bends`, already in graph coordinates): the corners
+ * of the path, joined by straight lines, with corners added where two bends aren't in line.
+ * The ends leave and reach the frames square to a side (see `bentEnd`).
+ */
+export function bentRoute(a: Frame, b: Frame, bends: Point[], source?: Anchor, target?: Anchor): Route {
+  if (bends.length === 0) return anchoredRoute(a, b, "orthogonal", source, target);
+  const inner: Point[] = [bends[0]];
+  for (let i = 1; i < bends.length; i++) {
+    const prev = inner[inner.length - 1];
+    const p = bends[i];
+    if (Math.abs(prev.x - p.x) > 1e-6 && Math.abs(prev.y - p.y) > 1e-6) inner.push({ x: p.x, y: prev.y });
+    inner.push(p);
+  }
+  const first = inner[0];
+  const last = inner[inner.length - 1];
+  const s = bentEnd(a, first, inner[1], source);
+  const e = bentEnd(b, last, inner[inner.length - 2], target);
+  const head = connect(s.start, s.dir, first);
+  const tail = connect(e.start, e.dir, last).reverse();
+  return { kind: "poly", points: tidy([...head, ...inner.slice(1, -1), ...tail]) };
+}
+
+/** Whether a route is made of horizontal and vertical segments only (so its segments can be moved). */
+export function isOrthogonal(r: Route): boolean {
+  if (r.kind !== "poly" || r.points.length < 2) return false;
+  return r.points.every((p, i) => i === 0 || Math.abs(p.x - r.points[i - 1].x) < 0.5 || Math.abs(p.y - r.points[i - 1].y) < 0.5);
+}
+
+/**
+ * The bends of an orthogonal route after moving its segment `index` (from `points[index]` to
+ * `points[index + 1]`) across by `by` (graph px; a vertical segment moves right, a horizontal one
+ * down): its inner corners, with that segment's corners moved. A route of one segment gets one
+ * bend at its moved middle. The ends aren't bends: they follow the end segments (see `bentRoute`).
+ */
+export function moveSegment(points: Point[], index: number, by: number): Point[] {
+  const p = points[index];
+  const q = points[index + 1];
+  const vertical = Math.abs(p.x - q.x) < Math.abs(p.y - q.y);
+  const shift = (pt: Point): Point => (vertical ? { x: pt.x + by, y: pt.y } : { x: pt.x, y: pt.y + by });
+  if (points.length === 2) return [shift({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })];
+  return points.slice(1, -1).map((pt, i) => (i + 1 === index || i + 1 === index + 1 ? shift(pt) : pt));
+}
+
 /** A tree edge from a parent to a child in a hierarchy: a bus for rows and grids, a spine for columns and hanging children. */
 export function treeRoute(parent: Frame, child: Frame, info: TreeInfo, assistant = false): Route {
   const ax = axis(info.direction);

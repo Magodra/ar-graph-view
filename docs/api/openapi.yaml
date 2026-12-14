@@ -341,6 +341,7 @@ components:
             text: { type: string }
             source_anchor: { $ref: "#/components/schemas/Anchor" }
             target_anchor: { $ref: "#/components/schemas/Anchor" }
+            bends: { $ref: "#/components/schemas/Bends" }
         tooltip: { type: string }
       additionalProperties: true
     Anchor:
@@ -383,7 +384,12 @@ components:
         tooltip: { type: string }
         source_anchor: { $ref: "#/components/schemas/Anchor" }
         target_anchor: { $ref: "#/components/schemas/Anchor" }
+        bends: { $ref: "#/components/schemas/Bends" }
       additionalProperties: true
+    Bends:
+      type: array
+      description: Corners an orthogonal edge runs through (set by moving its segments), relative to the middle between the two nodes' frame centers, in graph px (x right, y down). Other routings ignore them.
+      items: { $ref: "#/components/schemas/Point" }
     LinkLayer:
       type: object
       properties:

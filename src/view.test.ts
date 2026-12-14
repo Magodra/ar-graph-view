@@ -345,6 +345,75 @@ describe("pointer", () => {
     await expect(view.updateView({ layout: "network" })).rejects.toThrow(/own call/);
   });
 
+  it("segment handles: dragging a segment of an orthogonal edge stores its bends", async () => {
+    const view = makeView();
+    const d = data();
+    d.view!.edge_handles = true;
+    d.edges![0].style = { routing: "orthogonal" };
+    view.parse(d);
+    const segments = () => [...view.root.querySelectorAll<SVGCircleElement>(".grv-segment-handle")];
+    expect(segments()).toHaveLength(0);
+    view.selectEdge("e1");
+    expect(segments().length).toBeGreaterThan(0);
+    // Leaf (4) is down-left of Child B (3): down out of Leaf, across, up into Child B. The middle segment moves freely.
+    expect(segments()).toHaveLength(3);
+    const handle = segments()[1];
+    const vertical = handle.classList.contains("grv-segment-handle--vertical");
+    const index = handle.dataset.segment;
+    const before = Number(handle.getAttribute(vertical ? "cx" : "cy"));
+    const zoom = view.getViewport().zoom;
+    const events: string[] = [];
+    view.on("dragging_started", (e) => events.push(`start ${e.kind}`));
+    view.on("dragging_ended", (e) => events.push(`end ${e.kind} ${e.dropped}`));
+    pointer(handle, "pointerdown", 100, 100);
+    pointer(window, "pointermove", 100, 90);
+    expect(view.isDragging()).toBe(true);
+    pointer(window, "pointerup", 100, 90);
+    await view.whenSaved();
+    expect(events).toEqual(["start edge_segment", "end edge_segment true"]);
+    expect(view.getEdge("e1")!.bends?.length).toBeGreaterThan(0);
+    // Drawn where it was dropped.
+    const after = segments().find((h) => h.dataset.segment === index)!;
+    expect(Number(after.getAttribute(vertical ? "cx" : "cy"))).toBeCloseTo(before - 10 / zoom, 0);
+
+    // An end segment slides along its node's side, but not past it.
+    const first = segments()[0];
+    const leaf = view.getNodeBox(4)!;
+    pointer(first, "pointerdown", 100, 100);
+    pointer(window, "pointermove", 100 + 200 * zoom, 100);
+    pointer(window, "pointerup", 100 + 200 * zoom, 100);
+    await view.whenSaved();
+    const x = Number(segments()[0].getAttribute("cx"));
+    expect(x).toBeGreaterThan(leaf.x + leaf.width / 2);
+    expect(x).toBeLessThan(leaf.x + leaf.width);
+
+    // Escape cancels; a double-click removes the bends.
+    const bends = view.getEdge("e1")!.bends;
+    pointer(segments()[0], "pointerdown", 0, 0);
+    pointer(window, "pointermove", 50, 50);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    pointer(window, "pointerup", 50, 50);
+    expect(view.getEdge("e1")!.bends).toEqual(bends);
+    segments()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toBeUndefined();
+  });
+
+  it("segment handles on a tree edge store its bends in the child's parent_edge", async () => {
+    const view = makeView();
+    const d = data();
+    d.view!.edge_handles = true;
+    view.parse(d);
+    view.selectTreeEdge(3);
+    const handle = view.root.querySelector<SVGCircleElement>(".grv-segment-handle--horizontal")!;
+    pointer(handle, "pointerdown", 100, 100);
+    pointer(window, "pointermove", 100, 120);
+    pointer(window, "pointerup", 100, 120);
+    await view.whenSaved();
+    expect(view.getNode(3)!.parent_edge?.bends?.length).toBe(2);
+    expect(() => view.parse({ ...d, edges: [{ id: "x", from: 1, to: 2, bends: [{ x: 1 }] }] } as GraphData)).toThrow(/bends/);
+  });
+
   it("dragging a node in a hierarchy stores an offset that carries its subtree", () => {
     const view = makeView();
     view.parse(data());

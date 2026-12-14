@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityPorts, activityRoute, anchorToward, spreadLanes, anchoredRoute, arrowPath, endOf, midpoint, route, routePath, shortenEnd, treeRoute, type Frame } from "./edges";
+import { activityPorts, activityRoute, anchorToward, bentRoute, isOrthogonal, moveSegment, sidePoint, spreadLanes, anchoredRoute, arrowPath, endOf, midpoint, route, routePath, shortenEnd, treeRoute, type Frame } from "./edges";
 import { ResolvedShape, ShapeRegistry } from "./shapes";
 
 const shapes = new ShapeRegistry();
@@ -33,6 +33,45 @@ describe("anchored ends", () => {
     const around = anchoredRoute(a, left, "orthogonal", { x: 1, y: 0 }, { x: 0, y: -1 }).points;
     expect(around[1]).toEqual({ x: 70, y: 0 });
     expect(around[around.length - 1]).toEqual({ x: -300, y: 180 });
+  });
+});
+
+describe("bends", () => {
+  const a = frame(0, 0); // 100 × 40
+  const b = frame(300, 200);
+
+  it("moveSegment: moves a segment's corners across; a single segment gets one bend", () => {
+    const pts = [{ x: 0, y: 20 }, { x: 0, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 180 }];
+    // The middle (horizontal) segment down by 30.
+    expect(moveSegment(pts, 1, 30)).toEqual([{ x: 0, y: 130 }, { x: 300, y: 130 }]);
+    // The first (vertical) segment right by 20: only its inner corner moves.
+    expect(moveSegment(pts, 0, 20)).toEqual([{ x: 20, y: 100 }, { x: 300, y: 100 }]);
+    // One straight segment: one bend at its moved middle.
+    expect(moveSegment([{ x: 50, y: 0 }, { x: 250, y: 0 }], 0, 15)).toEqual([{ x: 150, y: 15 }]);
+  });
+
+  it("bentRoute: runs through the bends, the ends square to the sides and lined up with them", () => {
+    // A bus at y = 130: down from a's bottom, across, down into b's top.
+    expect(bentRoute(a, b, [{ x: 0, y: 130 }, { x: 300, y: 130 }]).points).toEqual([{ x: 0, y: 20 }, { x: 0, y: 130 }, { x: 300, y: 130 }, { x: 300, y: 180 }]);
+    // The first segment moved right: it leaves a's bottom there.
+    expect(bentRoute(a, b, [{ x: 20, y: 100 }, { x: 300, y: 100 }]).points[0]).toEqual({ x: 20, y: 20 });
+    // Moved past a's side: leaves from inside the frame's width, then over to the bend.
+    expect(bentRoute(a, b, [{ x: 120, y: 100 }, { x: 300, y: 100 }]).points.slice(0, 3)).toEqual([{ x: 40, y: 20 }, { x: 40, y: 100 }, { x: 300, y: 100 }]);
+    // One bend: an L, each end across from it.
+    expect(bentRoute(a, b, [{ x: 300, y: 0 }]).points).toEqual([{ x: 50, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 180 }]);
+    // Bends out of line get a corner between them.
+    expect(isOrthogonal(bentRoute(a, b, [{ x: 0, y: 100 }, { x: 150, y: 150 }]))).toBe(true);
+    // An anchored end leaves from its anchor, square to its side.
+    expect(bentRoute(a, b, [{ x: 200, y: 100 }, { x: 300, y: 100 }], { x: 1, y: 0 }).points.slice(0, 3)).toEqual([{ x: 50, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }]);
+  });
+
+  it("sidePoint: where a line across the frame meets the outline", () => {
+    expect(sidePoint(a, true, 1, 20)).toEqual({ x: 20, y: 20 });
+    expect(sidePoint(a, false, -1, 5)).toEqual({ x: -50, y: 5 });
+    // A diamond (100 × 40): at x = 25 the bottom edge is halfway up.
+    const d = sidePoint(frame(0, 0, "diamond"), true, 1, 25);
+    expect(d.x).toBe(25);
+    expect(d.y).toBeCloseTo(10, 3);
   });
 });
 

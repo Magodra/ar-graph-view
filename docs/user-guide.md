@@ -337,6 +337,15 @@ edges: [ { id: "d1", from: "1.1", to: "1.2", style: "dependency", text: "FS" } ]
 
 Tree edges use the `tree` style; a node's `parent_edge: { style, text }` changes its own link to its parent. In hierarchies, orthogonal tree edges are drawn as the familiar org-chart bus (or a spine for column arrangements).
 
+Edges are edited from code with `addEdge`, `updateEdge` and `removeEdge` (any field but `id` can change, `from` and `to` included; `null` clears), or by the user with the [built-in menu](#built-in-menu): the node menu's **Link** item (or `graph.startLink(node_id, layer)` from a host button) and the edge menu. To change one style property of an edge and keep its named style, put it in an inline part after the name:
+
+```js
+graph.updateEdge("d1", { style: ["dependency", { stroke: "#1a7f37", target_arrow: "diamond" }] });
+graph.updateEdge("d1", { from: "1.2", to: "1.1" });   // reverse it
+```
+
+`getEdgeStyle(id)` gives the style the edge is drawn with (named, layer, inline and default styles merged, with its `routing` and `dash`). See [examples/edges.html](../examples/edges.html): an editor for the selected edges (text, layer, connection, line, color, width, arrows, reverse, delete) and a button that links from the selected node.
+
 ### Link layers
 
 One graph can hold several sets of links, each a layer with its own style and visibility. A WBS, for example, has its breakdown (the parent links), dependencies, and a set of links that only matter when it's shown as a network:
@@ -407,6 +416,19 @@ graph.updateNode("s1", { parent_edge: { target_anchor: { x: 0, y: -1 } } });   /
 ```
 
 Elbow edges with anchored ends leave and enter square to the sides and go around the nodes when they have to; curved edges leave square to the sides too.
+
+### Moving edge segments
+
+With `edge_handles` on, a selected elbow (`orthogonal`) edge, extra or tree, also shows a small dot in the middle of each segment (not on very short ones). Drag it to move that segment across: a vertical segment sideways, a horizontal one up or down. The segments before and after it stretch to follow. An end segment slides along its node's side, but not past it; moving it frees that end's anchor. Escape cancels; double-click a dot to let the edge be routed automatically again. Events: `dragging_started` / `dragging_ended` with `kind: "edge_segment"`.
+
+The path's corners are stored as the edge's `bends` (for a tree edge in the node's `parent_edge`), each `{ x, y }` relative to the middle between the two nodes' frame centers. So when the layout moves both nodes (a node added above them, for example), the route moves along; when only one moves, it shifts by half as much. The ends leave the nodes square to a side, lined up with the first and last bend:
+
+```js
+graph.updateEdge("f6", { bends: [{ x: 100, y: 40 }, { x: -100, y: 40 }] });   // down, across, up
+graph.updateEdge("f6", { bends: null });                                      // automatic again
+```
+
+Only orthogonal edges use `bends`; with another routing they are kept in the data but not drawn. An edge drawn to a collapsed ancestor ignores them, as it does its anchors. See [examples/edges.html](../examples/edges.html).
 
 ## Built-in menu
 
