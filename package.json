@@ -1,6 +1,6 @@
 {
   "name": "ar-graph-view",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A web-based graph component for displaying and editing hierarchies and networks.",
   "license": "MIT",
   "type": "module",

@@ -2,7 +2,7 @@
 
 A graph view for web applications: hierarchies (work breakdown structures, organization charts, trees) and networks. Framework-free TypeScript with no runtime dependencies.
 
-![A work breakdown structure: a project, four phases across, work packages in columns below them, with codes, owners, costs and dashed dependency links](https://github.com/Magodra/ar-graph-view/raw/refs/tags/v0.3.0/docs/images/wbs.svg)
+![A work breakdown structure: a project, four phases across, work packages in columns below them, with codes, owners, costs and dashed dependency links](https://github.com/Magodra/ar-graph-view/raw/refs/tags/v0.4.0/docs/images/wbs.svg)
 
 - Hierarchy and network layouts, with presets (`tree`, `org`, `wbs`, `list`, `grid`, `network`, `manual`).
 - Layouts inside layouts: strict sub-hierarchies that keep their shape and move as one block.
@@ -16,7 +16,7 @@ A graph view for web applications: hierarchies (work breakdown structures, organ
 - Pan, zoom, fit, minimap, selection, collapse and expand, reparenting by drag; HTML tooltips.
 - Optional REST backend with optimistic updates and rollback; optional React component.
 
-**Documentation:** [getting started](https://github.com/Magodra/ar-graph-view/blob/v0.3.0/docs/getting-started.md) · [user guide](https://github.com/Magodra/ar-graph-view/blob/v0.3.0/docs/user-guide.md) · [developer guide](https://github.com/Magodra/ar-graph-view/blob/v0.3.0/docs/developer-guide.md) · [REST API](https://github.com/Magodra/ar-graph-view/blob/v0.3.0/docs/api/openapi.yaml)
+**Documentation:** [getting started](https://github.com/Magodra/ar-graph-view/blob/v0.4.0/docs/getting-started.md) · [user guide](https://github.com/Magodra/ar-graph-view/blob/v0.4.0/docs/user-guide.md) · [developer guide](https://github.com/Magodra/ar-graph-view/blob/v0.4.0/docs/developer-guide.md) · [REST API](https://github.com/Magodra/ar-graph-view/blob/v0.4.0/docs/api/openapi.yaml)
 
 ## Install
 
@@ -93,7 +93,7 @@ The UMD build sets a global `graph` object with a default instance:
 
 Either example renders this:
 
-![A small hierarchy: a root, two children and three leaves, with a curved "depends on" link from a leaf to the other child](https://github.com/Magodra/ar-graph-view/raw/refs/tags/v0.3.0/docs/images/basic.svg)
+![A small hierarchy: a root, two children and three leaves, with a curved "depends on" link from a leaf to the other child](https://github.com/Magodra/ar-graph-view/raw/refs/tags/v0.4.0/docs/images/basic.svg)
 
 Switch the layout at any time, for the whole graph or below one node:
 
@@ -115,7 +115,7 @@ graph.on("node_added", ({ node, parent, index }) => create(node, parent, index))
 graph.on("edge_added", ({ edge }) => createEdge(edge));
 ```
 
-Or point it at a backend that implements the [REST API](https://github.com/Magodra/ar-graph-view/blob/v0.3.0/docs/api/openapi.yaml). Changes then show at once and are sent one at a time; a failed save is rolled back (`save_failed`), and a conflict reloads the server's copy:
+Or point it at a backend that implements the [REST API](https://github.com/Magodra/ar-graph-view/blob/v0.4.0/docs/api/openapi.yaml). Changes then show at once and are sent one at a time; a failed save is rolled back (`save_failed`), and a conflict reloads the server's copy:
 
 ```js
 graph.init("graph_here", { api_url: "https://example.com/api" });
@@ -138,7 +138,7 @@ No runtime dependencies. Works in current evergreen browsers (Chrome, Edge, Fire
 
 ## Links
 
-- Documentation: <https://github.com/Magodra/ar-graph-view/tree/v0.3.0/>
+- Documentation: <https://github.com/Magodra/ar-graph-view/tree/v0.4.0/>
 - Source and issues: <https://github.com/Magodra/ar-graph-view>
 
 ## License
