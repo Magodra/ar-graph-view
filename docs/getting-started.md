@@ -4,6 +4,8 @@
 
 This page builds a small hierarchy (the same as [examples/basic.html](../examples/basic.html)).
 
+![A small hierarchy with an extra dependency edge](images/basic.svg)
+
 Build the library (`npm install`, then `npm run build`) and copy `dist/graphview.js` and `dist/graphview.css` into your site. Then:
 
 ```html

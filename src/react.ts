@@ -8,7 +8,7 @@
  * needs no JSX setup. React is an optional peer dependency.
  */
 import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from "react";
-import { GraphView, type ControlsOptions, type GraphData, type GraphEvents, type GraphHandlers, type GraphOptions, type GraphTemplates, type Id } from "./index";
+import { GraphView, type ControlsOptions, type DetourKey, type GraphData, type GraphEvents, type GraphHandlers, type GraphOptions, type GraphTemplates, type Id } from "./index";
 
 /** `node_moved` → `NodeMoved`. */
 type Pascal<S extends string> = S extends `${infer Head}_${infer Tail}` ? `${Capitalize<Head>}${Pascal<Tail>}` : Capitalize<S>;
@@ -36,6 +36,8 @@ export interface GraphProps extends GraphEventProps, GraphHandlerProps {
   controls?: boolean | ControlsOptions;
   /** Wheel behavior. Changing it creates a new view. */
   wheel?: GraphOptions["wheel"];
+  /** The key that pulls a detour out of an elbow edge's segment (`detour_key`, default `shift`). */
+  detourKey?: DetourKey;
   /** Data for nodes the built-in menu creates. */
   newNode?: GraphOptions["new_node"];
   /** Called when `data` is invalid or `viewId` can't be loaded. Without it, the error is thrown or logged. */
@@ -73,7 +75,7 @@ const EVENT_PROPS = {
 const HANDLER_PROPS = ["onNodeClick", "onNodeDblClick", "onEdgeClick", "onBackgroundClick", "onNodeSelected", "onEdgeSelected", "onTreeEdgeClick", "onTreeEdgeSelected"] as const satisfies readonly (keyof GraphHandlers)[];
 
 export const Graph = forwardRef<GraphView | null, GraphProps>(function Graph(props, ref) {
-  const { data, viewId, apiUrl, fetch: fetchImpl, controls = false, templates, wheel, className, style } = props;
+  const { data, viewId, apiUrl, fetch: fetchImpl, controls = false, templates, wheel, detourKey = "shift", className, style } = props;
   const container = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<GraphView | null>(null);
   const latest = useRef(props);
@@ -106,6 +108,10 @@ export const Graph = forwardRef<GraphView | null, GraphProps>(function Graph(pro
   useEffect(() => {
     view?.setControls(controls);
   }, [view, controls]);
+
+  useEffect(() => {
+    view?.setDetourKey(detourKey);
+  }, [view, detourKey]);
 
   useEffect(() => {
     if (!view) return;

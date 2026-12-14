@@ -7,10 +7,14 @@
     <script src="../dist/graphview.js"></script>
     <link href="../dist/graphview.css" rel="stylesheet">
     <link href="examples.css" rel="stylesheet">
+    <style>
+        /* A tooltip class from templates.tooltip_class. */
+        .grv-tooltip.tip-external { background: #cf222e; }
+    </style>
 </head>
 <body>
     <h1>Network</h1>
-    <p>A system map with the force-directed <code>network</code> layout. Services are circles, data stores hexagons, external systems diamonds. Edges have arrows and labels; asynchronous ones are dashed. The first drag freezes the layout, storing every node's position, so only the dragged node moves. "Reset layout" clears the positions and lays the network out again; a different seed gives a different arrangement.</p>
+    <p>A system map with the force-directed <code>network</code> layout. Services are circles, data stores hexagons, external systems diamonds. Edges have arrows and labels; asynchronous ones are dashed. The first drag freezes the layout, storing every node's position, so only the dragged node moves. "Reset layout" clears the positions and lays the network out again; a different seed gives a different arrangement. Hover a system or a connection for the view's own tooltip (<code>templates.tooltip_content</code>, styled by <code>tooltip_class</code>); the minimap in the corner (<code>controls: { minimap: true }</code>) shows the whole map; drag in it to move around.</p>
     <p class="controls">
         <label>Seed <input type="number" id="seed" value="1" min="1" style="width: 5em;"></label>
         <label>Link distance <input type="range" id="distance" min="40" max="260" value="90"></label>
@@ -20,7 +24,16 @@
     </p>
     <div id="graph_here" style="height: 600px;"></div>
     <script>
-        graph.init("graph_here", { controls: true, wheel: "zoom" });
+        graph.init("graph_here", { controls: { minimap: true }, wheel: "zoom" });
+
+        // The view's own tooltips: HTML for systems and connections; function templates escape their values.
+        const KINDS = { client: "Client", store: "Data store", external: "External system" };
+        graph.templates.tooltip_content = (item, kind) => {
+            const esc = graph.escapeHtml;
+            if (kind === "edge") return item.text ? `<b>${esc(item.text)}</b>` : `${esc(item.from)} → ${esc(item.to)}`;
+            return `<b>${esc(item.text)}</b><br>${esc(KINDS[item.style] ?? "Service")}${item.tech ? ` · ${esc(item.tech)}` : ""}`;
+        };
+        graph.templates.tooltip_class = (item, kind) => (kind === "node" && item.style === "external" ? "tip-external" : "");
 
         graph.parse({
             view: {

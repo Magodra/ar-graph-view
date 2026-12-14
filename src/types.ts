@@ -81,8 +81,9 @@ export interface ParentEdgeData {
   /** Where the link reaches the node. */
   target_anchor?: Anchor;
   /**
-   * Corners an orthogonal edge runs through (set by moving its segments), relative to the middle
-   * between the two nodes' frame centers, so they move along with the nodes. Other routings ignore them.
+   * Points the edge runs through (set by moving its segments or bends), relative to the middle
+   * between the two nodes' frame centers, so they move along with the nodes: the corners of an
+   * orthogonal edge, the bends of a straight one, points a curved one passes through.
    */
   bends?: Point[];
 }
@@ -121,8 +122,9 @@ export interface EdgeData {
   source_anchor?: Anchor;
   target_anchor?: Anchor;
   /**
-   * Corners an orthogonal edge runs through (set by moving its segments), relative to the middle
-   * between the two nodes' frame centers, so they move along with the nodes. Other routings ignore them.
+   * Points the edge runs through (set by moving its segments or bends), relative to the middle
+   * between the two nodes' frame centers, so they move along with the nodes: the corners of an
+   * orthogonal edge, the bends of a straight one, points a curved one passes through.
    */
   bends?: Point[];
   [key: string]: unknown;

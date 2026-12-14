@@ -8,7 +8,7 @@
  */
 import { ApiError, RestClient } from "./api";
 import { DRAG_THRESHOLD, DragController, isControlTarget, type ClickKind, type NodeDrag } from "./drag";
-import { anchorToward, bendOrigin, moveSegment } from "./edges";
+import { anchorPoint, anchorToward, bendOrigin, bentRoute, moveSegment, pullSegment, reduceBends, reduceCorners } from "./edges";
 import { dragUnit, layoutGraph, type Block, type BlockTree, type GraphLayout } from "./layout/index";
 import { Menu, type ControlsOptions, type MenuTexts, type NewNodeContext } from "./menu";
 import {
@@ -25,7 +25,9 @@ import {
   removeNodeFrom,
   type LinkLayer,
 } from "./model";
-import { Renderer, domMeasurer, type EdgeView, type GraphTemplates, type Measurer, type RenderContext } from "./render";
+import { attachTooltip } from "./tooltip";
+import { Minimap } from "./minimap";
+import { Renderer, buildTooltip, domMeasurer, type EdgeView, type GraphTemplates, type Measurer, type RenderContext } from "./render";
 import { ShapeRegistry, globalShapes, type ShapeDefinition, type ShapeOptions } from "./shapes";
 import { toSVG } from "./svg";
 import type { Anchor, Arrangement, DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point, Rect, Routing, StyleProps, ViewSettingsData } from "./types";
@@ -39,6 +41,11 @@ export interface GraphOptions {
   controls?: boolean | ControlsOptions;
   /** `scroll` (default): the wheel pans, Ctrl+wheel zooms; `zoom`: the wheel zooms. */
   wheel?: "scroll" | "zoom";
+  /**
+   * The key that, held while dragging a segment of an orthogonal edge, pulls a section of it out
+   * into a three-sided detour instead of moving the whole segment. Default `shift`; `none` turns it off.
+   */
+  detour_key?: DetourKey;
   /** Data for nodes the built-in menu creates; null cancels, undefined gives the default node. */
   new_node?: (context: NewNodeContext) => NodeData | null | undefined | Promise<NodeData | null | undefined>;
   /** Menu texts, for translation. */
@@ -46,6 +53,17 @@ export interface GraphOptions {
   /** For tests: replaces DOM measuring. */
   measurer?: Measurer;
 }
+
+/** Points of an edge closer than this to being in line (screen px) are joined while editing its route. */
+const REDUCE_TOLERANCE = 6;
+
+/** A modifier key (`detour_key`), or `none`. */
+export type DetourKey = "shift" | "ctrl" | "alt" | "meta" | "none";
+const DETOUR_KEYS: readonly DetourKey[] = ["shift", "ctrl", "alt", "meta", "none"];
+
+/** Whether an event has the modifier held. */
+const keyHeld = (key: DetourKey, e: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }): boolean =>
+  key === "shift" ? e.shiftKey : key === "ctrl" ? e.ctrlKey : key === "alt" ? e.altKey : key === "meta" ? e.metaKey : false;
 
 export type SaveAction =
   | "update_view" | "set_layout" | "add_node" | "update_node" | "move_node" | "move_nodes" | "reparent_node" | "reorder_node"
@@ -203,6 +221,7 @@ export class GraphView {
     this.root.tabIndex = this.root.tabIndex >= 0 ? this.root.tabIndex : 0;
     this.viewport = new Viewport(this.renderer.stage, this.renderer.viewport, (state) => {
       this.menu?.close();
+      this.minimap?.update();
       this.emit("viewport_changed", state);
     });
     this.drag = new DragController(this.root, this.renderer.stage, {
@@ -219,15 +238,42 @@ export class GraphView {
       },
     });
     this.menu = new Menu(this);
+    this.syncMinimap();
     this.listen(this.renderer.stage, "wheel", (e) => this.wheel(e), { passive: false });
     this.listen(this.renderer.stage, "click", (e) => this.controlClick(e));
     this.listen(this.renderer.stage, "pointerdown", (e) => this.handleDown(e));
+    // Fonts that finish loading change text sizes.
+    const fontsLoaded = () => {
+      this.renderer.clearSizes();
+      if (this.model) this.draw();
+    };
+    if (typeof document !== "undefined" && document.fonts && typeof document.fonts.addEventListener === "function") {
+      document.fonts.addEventListener("loadingdone", fontsLoaded);
+      this.cleanup.push(() => document.fonts.removeEventListener("loadingdone", fontsLoaded));
+    }
+    // The view's own tooltips, for items with data-tip (see `tooltip_content`).
+    this.cleanup.push(attachTooltip(this.root, (el) => this.tooltipFor(el), () => this.isDragging() || this.menu.isLinking()));
+    if (options.detour_key !== undefined) this.setDetourKey(options.detour_key);
+    // Follow the detour key: on key presses anywhere, and on pointer moves over the view.
+    const follow = (e: KeyboardEvent | PointerEvent) => this.showDetourKey(keyHeld(this.detourKey, e));
+    const blur = () => this.showDetourKey(false);
+    window.addEventListener("keydown", follow);
+    window.addEventListener("keyup", follow);
+    window.addEventListener("blur", blur);
+    this.cleanup.push(() => {
+      window.removeEventListener("keydown", follow);
+      window.removeEventListener("keyup", follow);
+      window.removeEventListener("blur", blur);
+    });
+    this.listen(this.renderer.stage, "pointermove", follow);
     this.listen(this.renderer.stage, "dblclick", (e) => {
-      const segment = (e.target as Element | null)?.closest?.(".grv-segment-handle");
+      const segment = (e.target as Element | null)?.closest?.(".grv-segment-handle, .grv-bend-handle");
       if (segment) {
-        // Double-click on a segment handle: the edge is routed automatically again.
+        // Double-click on a bend: that bend goes. On an orthogonal segment: routed automatically again.
         const edge = this.segmentInfo(segment);
-        if (edge) void this.saveEdgeRoute(edge, { bends: null }).catch(() => {});
+        const bend = (segment as SVGElement).dataset.bend;
+        if (edge && bend !== undefined) void this.removeBend(edge, Number(bend)).catch(() => {});
+        else if (edge && (segment as SVGElement).dataset.segment !== undefined) void this.saveEdgeRoute(edge, { bends: null }).catch(() => {});
         return;
       }
       const handle = (e.target as Element | null)?.closest?.(".grv-edge-handle");
@@ -242,12 +288,12 @@ export class GraphView {
     });
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => {
-        if (this.needsRender) this.render();
+        if (this.needsRender) this.draw();
       });
       this.resizeObserver.observe(this.root);
     }
     void document.fonts?.ready.then(() => {
-      if (this.model) this.render();
+      if (this.model) this.draw();
     });
   }
 
@@ -306,7 +352,7 @@ export class GraphView {
     this.selectedEdges = edges;
     this.selectedTreeEdges = trees;
     if (model.data.view?.selection === false) this.selectedNodes = this.selectedEdges = this.selectedTreeEdges = [];
-    this.render();
+    this.draw();
     if (nodesChanged) this.fire("onNodeSelected", [...this.selectedNodes]);
     if (edgesChanged) this.fire("onEdgeSelected", [...this.selectedEdges]);
     if (treesChanged) this.fire("onTreeEdgeSelected", [...this.selectedTreeEdges]);
@@ -329,6 +375,13 @@ export class GraphView {
 
   /** Redraws, for example after changing templates. */
   render(): void {
+    // Called by the host (after changing templates or CSS): measure everything again.
+    this.renderer.clearSizes();
+    this.draw();
+  }
+
+  /** Draws the view from its data: nodes (sizes from the cache where unchanged), layout, edges. */
+  private draw(): void {
     const model = this.model;
     if (!model) return;
     const view = model.data.view ?? {};
@@ -353,6 +406,7 @@ export class GraphView {
       this.viewport.apply();
     }
     this.menu.refresh();
+    this.minimap?.draw(this.layout, this.renderer.nodes, this.renderer.edges);
   }
 
   /** A container without a height gets `view.height` for the graph area. */
@@ -366,14 +420,19 @@ export class GraphView {
 
   /** Lays the view out for its container's size (the graph itself doesn't depend on it). */
   resize(): void {
-    if (this.needsRender) this.render();
-    else this.viewport.apply();
+    if (this.needsRender) this.draw();
+    else {
+      this.viewport.apply();
+      this.minimap?.update();
+    }
   }
 
   destroy(): void {
     this.drag.destroy();
     this.endDrag?.stop();
     this.menu.destroy();
+    this.minimap?.destroy();
+    this.minimap = null;
     this.resizeObserver?.disconnect();
     for (const fn of this.cleanup) fn();
     this.root.replaceChildren();
@@ -386,12 +445,53 @@ export class GraphView {
   setControls(controls: boolean | ControlsOptions): void {
     this.controls = normalizeControls(controls);
     this.menu.rebuild();
-    this.render();
+    this.syncMinimap();
+    this.draw();
+  }
+
+  /** The minimap (`controls.minimap`), if shown. */
+  private minimap: Minimap | null = null;
+
+  /** Adds or removes the minimap to match the controls. */
+  private syncMinimap(): void {
+    const on = !!this.controls?.minimap;
+    if (on && !this.minimap) {
+      this.minimap = new Minimap({
+        stage: this.renderer.stage,
+        visible: () => {
+          const { x, y, zoom } = this.viewport.state;
+          const { width, height } = this.viewport.size();
+          return { x, y, width: width / zoom, height: height / zoom };
+        },
+        centerAt: (p) => this.viewport.center(p),
+      });
+    } else if (!on && this.minimap) {
+      this.minimap.destroy();
+      this.minimap = null;
+    }
+  }
+
+  private detourKey: DetourKey = "shift";
+
+  /** Sets the key that pulls a detour out of an orthogonal edge's segment (see `detour_key`). */
+  setDetourKey(key: DetourKey): void {
+    if (!DETOUR_KEYS.includes(key)) throw new GraphError("invalid", `Unknown detour key ${JSON.stringify(key)}; use ${DETOUR_KEYS.join(", ")}`);
+    this.detourKey = key;
+    this.showDetourKey(false);
+  }
+
+  getDetourKey(): DetourKey {
+    return this.detourKey;
+  }
+
+  /** Marks the view while the detour key is held (`grv--detour`): segment handles then show as "add" dots. */
+  private showDetourKey(held: boolean): void {
+    this.root.classList.toggle("grv--detour", held && this.detourKey !== "none");
   }
 
   registerShape(name: string, definition: ShapeDefinition): void {
     this.shapes.register(name, definition);
-    if (this.model) this.render();
+    if (this.model) this.draw();
   }
 
   unregisterShape(name: string): boolean {
@@ -1034,7 +1134,7 @@ export class GraphView {
   }
 
   private handleDown(e: PointerEvent): void {
-    const segment = (e.target as Element | null)?.closest?.(".grv-segment-handle");
+    const segment = (e.target as Element | null)?.closest?.(".grv-segment-handle, .grv-bend-handle");
     if (segment) {
       this.segmentDown(e, segment);
       return;
@@ -1111,6 +1211,20 @@ export class GraphView {
     return this.updateNode(edge.child!, { parent_edge: Object.keys(parentEdge).length ? parentEdge : null });
   }
 
+  /** The view's own tooltip for a node or edge element (`attachTooltip`). */
+  private tooltipFor(el: Element): HTMLElement | null {
+    const model = this.model;
+    if (!model) return null;
+    const id = idOf(el);
+    if (id === null) return null;
+    if (el.classList.contains("grv-node")) {
+      const node = model.byId.get(id);
+      return node ? buildTooltip(this, node, "node") : null;
+    }
+    const edge = model.edgeById.get(id);
+    return edge ? buildTooltip(this, edge, "edge") : null;
+  }
+
   /** The drawn edge a segment handle belongs to. */
   private segmentInfo(el: Element): EdgeView | null {
     const id = idOf(el);
@@ -1122,37 +1236,86 @@ export class GraphView {
   private segmentDrag: { stop: () => void } | null = null;
 
   /**
-   * Drags a segment of an orthogonal edge across (a vertical one sideways, a horizontal one up
-   * or down). The edge's corners become its `bends`; moving an end segment frees that end's anchor.
+   * Drags a route handle of a selected edge. On an orthogonal edge, a segment's handle moves
+   * that segment across (a vertical one sideways, a horizontal one up or down); the edge's corners
+   * become its `bends`, and moving an end segment frees that end's anchor. On a straight or curved
+   * edge, the dot in the middle of a piece adds a bend there and moves it; a bend's handle moves it.
    */
   private segmentDown(e: PointerEvent, el: Element): void {
     if (e.button !== 0 || this.segmentDrag || this.endDrag || !this.layout) return;
     const view = this.segmentInfo(el);
-    const index = Number((el as SVGElement).dataset.segment);
-    if (!view || view.path.kind !== "poly" || !Number.isInteger(index)) return;
-    const points = view.path.points;
-    if (index < 0 || index + 1 >= points.length) return;
+    if (!view) return;
+    const data = (el as SVGElement).dataset;
+    const startAt = this.viewport.toGraph(e.clientX, e.clientY);
+    const r = (v: number) => Math.round(v * 10) / 10 || 0;
+    // The bends for a pointer position, in graph coordinates; `movedSegment`: which segment of an orthogonal path moves.
+    let bendsAt: (at: Point) => Point[];
+    let movedSegment: number | null = null;
+    const orthogonal = data.segment !== undefined;
+    const freed: Record<string, null> = {};
+    if (data.segment !== undefined) {
+      const index = Number(data.segment);
+      const points = view.path.points;
+      if (view.path.kind !== "poly" || !Number.isInteger(index) || index < 0 || index + 1 >= points.length) return;
+      const vertical = Math.abs(points[index].x - points[index + 1].x) < Math.abs(points[index].y - points[index + 1].y);
+      // With the detour key held: pull a section of the segment out into a three-sided detour.
+      const pull = keyHeld(this.detourKey, e);
+      // Moving an end segment moves where that end leaves its node, so its anchor goes.
+      if (!pull && index === 0) freed.source_anchor = null;
+      if (!pull && index + 2 === points.length) freed.target_anchor = null;
+      const change = pull ? pullSegment : moveSegment;
+      // A detour's outer side is the segment that moves; it lies two segments further on.
+      movedSegment = pull ? index + 2 : index;
+      bendsAt = (at) => change(points, index, vertical ? at.x - startAt.x : at.y - startAt.y);
+    } else {
+      const bends = view.bends;
+      const insert = data.insert !== undefined ? Number(data.insert) : null;
+      const bend = data.bend !== undefined ? Number(data.bend) : null;
+      if (insert !== null && !(Number.isInteger(insert) && insert >= 0 && insert <= bends.length)) return;
+      if (bend !== null && !(Number.isInteger(bend) && bend >= 0 && bend < bends.length)) return;
+      if (insert === null && bend === null) return;
+      // Where the dragged point was at the press, so it doesn't jump to the pointer.
+      const from = bend !== null ? bends[bend] : startAt;
+      bendsAt = (at) => {
+        const moved = { x: from.x + at.x - startAt.x, y: from.y + at.y - startAt.y };
+        const list = [...bends];
+        if (insert !== null) list.splice(insert, 0, moved);
+        else list[bend!] = moved;
+        return list;
+      };
+    }
     e.preventDefault();
     e.stopPropagation();
-    const vertical = Math.abs(points[index].x - points[index + 1].x) < Math.abs(points[index].y - points[index + 1].y);
-    const startAt = this.viewport.toGraph(e.clientX, e.clientY);
     const nodeId = view.id === null ? view.child! : view.from;
-    // Moving an end segment moves where that end leaves its node, so its anchor goes.
-    const freed: Record<string, null> = {};
-    if (index === 0) freed.source_anchor = null;
-    if (index + 2 === points.length) freed.target_anchor = null;
     let moved = false;
+    // The edge's own anchors, less those the drag frees.
+    const own = view.id !== null ? this.model?.edgeById.get(view.id) : this.model?.byId.get(view.child!)?.parent_edge;
+    const sourceAnchor = "source_anchor" in freed ? undefined : own?.source_anchor;
+    const targetAnchor = "target_anchor" in freed ? undefined : own?.target_anchor;
     let bends: Point[] | null = null;
-    const compute = (ev: PointerEvent): Point[] | null => {
+    let computed = false;
+    const compute = (ev: PointerEvent): boolean => {
       const layout = this.layout;
       const a = layout && this.renderer.frame(layout, view.from);
       const b = layout && this.renderer.frame(layout, view.to);
-      if (!a || !b) return null;
-      const at = this.viewport.toGraph(ev.clientX, ev.clientY);
-      const by = vertical ? at.x - startAt.x : at.y - startAt.y;
+      if (!a || !b) return false;
+      let list = bendsAt(this.viewport.toGraph(ev.clientX, ev.clientY));
+      // Points in line go: a bend on the line between its neighbours, a step shorter than a few screen pixels.
+      const tol = REDUCE_TOLERANCE / this.viewport.state.zoom;
+      if (orthogonal) {
+        const path = reduceCorners(bentRoute(a, b, list, sourceAnchor, targetAnchor).points, movedSegment, tol);
+        list = path.slice(1, -1);
+        // All in one line: one bend in its middle keeps it straight (no bends would route it automatically).
+        if (list.length === 0) list = [{ x: (path[0].x + path[path.length - 1].x) / 2, y: (path[0].y + path[path.length - 1].y) / 2 }];
+      } else {
+        const start = sourceAnchor ? anchorPoint(a, sourceAnchor) : { x: a.x, y: a.y };
+        const end = targetAnchor ? anchorPoint(b, targetAnchor) : { x: b.x, y: b.y };
+        list = reduceBends(start, end, list, tol);
+      }
       const origin = bendOrigin(a, b);
-      const r = (v: number) => Math.round(v * 10) / 10 || 0;
-      return moveSegment(points, index, by).map((p) => ({ x: r(p.x - origin.x), y: r(p.y - origin.y) }));
+      bends = list.length ? list.map((p) => ({ x: r(p.x - origin.x), y: r(p.y - origin.y) })) : null;
+      computed = true;
+      return true;
     };
     const move = (ev: PointerEvent) => {
       if (!this.layout) return;
@@ -1161,8 +1324,7 @@ export class GraphView {
         moved = true;
         this.emit("dragging_started", { kind: "edge_segment", node_id: nodeId });
       }
-      bends = compute(ev);
-      if (!bends) return;
+      if (!compute(ev)) return;
       this.renderer.preview = { id: view.id, child: view.child, ...freed, bends };
       this.renderer.drawEdges(this.ctx(), this.layout);
     };
@@ -1171,9 +1333,9 @@ export class GraphView {
       this.segmentDrag = null;
       this.renderer.preview = null;
       if (!moved) return;
-      if (save && bends) void this.saveEdgeRoute(view, { ...freed, bends }).catch(() => {});
+      if (save && computed) void this.saveEdgeRoute(view, { ...freed, bends }).catch(() => {});
       else if (this.layout) this.renderer.drawEdges(this.ctx(), this.layout);
-      this.emit("dragging_ended", { kind: "edge_segment", node_id: nodeId, dropped: save && !!bends });
+      this.emit("dragging_ended", { kind: "edge_segment", node_id: nodeId, dropped: save && computed });
     };
     const up = () => finish(true);
     const key = (ev: KeyboardEvent) => {
@@ -1191,6 +1353,18 @@ export class GraphView {
         window.removeEventListener("keydown", key);
       },
     };
+  }
+
+  /** Removes one bend of a straight or curved edge (a double-click on its handle). */
+  private removeBend(view: EdgeView, index: number): Promise<boolean> {
+    const layout = this.layout;
+    const a = layout && this.renderer.frame(layout, view.from);
+    const b = layout && this.renderer.frame(layout, view.to);
+    if (!a || !b) return Promise.resolve(false);
+    const origin = bendOrigin(a, b);
+    const r = (v: number) => Math.round(v * 10) / 10 || 0;
+    const bends = view.bends.filter((_, i) => i !== index).map((p) => ({ x: r(p.x - origin.x), y: r(p.y - origin.y) }));
+    return this.saveEdgeRoute(view, { bends: bends.length ? bends : null });
   }
 
   // -- View settings ------------------------------------------------------------
@@ -1496,8 +1670,8 @@ export class GraphView {
 
 function normalizeControls(controls: boolean | ControlsOptions | undefined): ControlsOptions | null {
   if (!controls) return null;
-  if (controls === true) return { menu: true, zoom: true, layers: true };
-  return { menu: controls.menu ?? true, zoom: controls.zoom ?? true, layers: controls.layers ?? true };
+  if (controls === true) return { menu: true, zoom: true, layers: true, minimap: false };
+  return { menu: controls.menu ?? true, zoom: controls.zoom ?? true, layers: controls.layers ?? true, minimap: controls.minimap ?? false };
 }
 
 /** Whether `block` is `ancestor` or nested in it. */

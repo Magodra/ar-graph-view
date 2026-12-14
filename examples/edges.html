@@ -11,11 +11,20 @@
 <body>
     <h1>Editing edges</h1>
     <p>A release process in a <code>manual</code> layout (nodes stay where they are while edges change), with three link layers: <b>Flow</b> (the default layer <code>links</code>), <b>Dependencies</b> and <b>Information</b>, each with its own style.</p>
-    <p><b>Adding:</b> select a node, pick a layer and press <b>Link from selected</b> (<code>startLink</code>), then click the target node; Escape cancels. The built-in node menu (⋯ or right-click) has the same <b>Link</b> item. <b>Editing:</b> click an edge to select it (Ctrl+Click for more), then change it below: every field calls <code>updateEdge</code>, and its style fields go into the edge's inline style, after its named style, so they win. <b>Reverse</b> swaps <code>from</code> and <code>to</code> (and the anchors). With <b>Edge handles</b> on (<code>view.edge_handles</code>), a selected edge shows circles: drag one at an end around its node to choose where the edge attaches, double-click it to reset that end. An elbow (orthogonal) edge also has a small dot in the middle of each segment: drag it to move that segment across (an end segment slides along its node's side); the path's corners are stored as the edge's <code>bends</code>, relative to the middle between its two nodes, so they move along with the nodes. Double-click a dot, or press <b>Reset route</b>, to route the edge automatically again. Right-click an edge for the built-in edge menu (edit text, move to layer, delete).</p>
+    <p><b>Adding:</b> select a node, pick a layer and press <b>Link from selected</b> (<code>startLink</code>), then click the target node; Escape cancels. The built-in node menu (⋯ or right-click) has the same <b>Link</b> item. <b>Editing:</b> click an edge to select it (Ctrl+Click for more), then change it below: every field calls <code>updateEdge</code>, and its style fields go into the edge's inline style, after its named style, so they win. <b>Reverse</b> swaps <code>from</code> and <code>to</code> (and the anchors). With <b>Edge handles</b> on (<code>view.edge_handles</code>), a selected edge shows circles: drag one at an end around its node to choose where the edge attaches, double-click it to reset that end. An elbow (orthogonal) edge also has a small dot in the middle of each segment: drag it to move that segment across (an end segment slides along its node's side); double-click it to route the edge automatically again. Hold the <b>Detour key</b> (Shift by default, <code>detour_key</code> / <code>setDetourKey</code>) and the dots turn into "add" dots: dragging one then pulls the middle of its segment out into a three-sided detour, leaving the rest of the segment where it is. A straight or curved edge has a hollow dot in the middle of each piece: drag it to add a bend; drag a solid dot to move its bend, double-click it to remove the bend. The points are stored as the edge's <code>bends</code>, relative to the middle between its two nodes, so they move along with the nodes, and all three connection types use them, so try changing <b>Connection</b> on an edge with bends. <b>Reset route</b> removes the bends and anchors. Right-click an edge for the built-in edge menu (edit text, move to layer, delete).</p>
     <p class="controls">
         <label>Layer <select id="link_layer"></select></label>
         <button id="link_start" disabled>Link from selected</button>
         <label><input type="checkbox" id="handles" checked> Edge handles</label>
+        <label>Detour key
+            <select id="detour_key">
+                <option value="shift">Shift</option>
+                <option value="ctrl">Ctrl</option>
+                <option value="alt">Alt</option>
+                <option value="meta">Meta (⌘ / Windows)</option>
+                <option value="none">None</option>
+            </select>
+        </label>
         <span id="status"></span>
     </p>
     <p class="controls">
@@ -122,6 +131,7 @@
             if (selectedNode !== null) graph.startLink(selectedNode, $("link_layer").value);
         });
         $("handles").addEventListener("change", (e) => void graph.updateView({ edge_handles: e.target.checked }));
+        $("detour_key").addEventListener("change", (e) => graph.setDetourKey(e.target.value));
 
         // Editing: every selected edge, through updateEdge.
         const editors = ["edge_text", "edge_layer", "edge_routing", "edge_dash", "edge_stroke", "edge_width",

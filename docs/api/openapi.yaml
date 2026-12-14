@@ -388,7 +388,7 @@ components:
       additionalProperties: true
     Bends:
       type: array
-      description: Corners an orthogonal edge runs through (set by moving its segments), relative to the middle between the two nodes' frame centers, in graph px (x right, y down). Other routings ignore them.
+      description: Points the edge runs through (the corners of an orthogonal edge, the bends of a straight one, points a curved one passes through), relative to the middle between the two nodes' frame centers, in graph px (x right, y down).
       items: { $ref: "#/components/schemas/Point" }
     LinkLayer:
       type: object

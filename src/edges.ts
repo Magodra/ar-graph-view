@@ -17,7 +17,11 @@ export interface Frame {
   shape: ResolvedShape;
 }
 
-export type Route = { kind: "poly"; points: Point[] } | { kind: "cubic"; points: [Point, Point, Point, Point] };
+/**
+ * A path: a polyline, or a chain of cubic Béziers (`3n + 1` points: start, then two control
+ * points and an end point for each of the `n` pieces; most curves have one piece).
+ */
+export type Route = { kind: "poly"; points: Point[] } | { kind: "cubic"; points: Point[] };
 
 const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
 const add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
@@ -237,6 +241,28 @@ export function bentRoute(a: Frame, b: Frame, bends: Point[], source?: Anchor, t
   return { kind: "poly", points: tidy([...head, ...inner.slice(1, -1), ...tail]) };
 }
 
+/**
+ * A straight or curved edge through stored bends (`bends`, in graph coordinates): a polyline,
+ * or a smooth curve through them (Catmull–Rom, as cubic pieces). Each end faces its nearest
+ * bend, or sits at its anchor; a curve leaves an anchor square to its side.
+ */
+export function throughRoute(a: Frame, b: Frame, routing: Routing, bends: Point[], source?: Anchor, target?: Anchor): Route {
+  const start = source ? anchorPoint(a, source) : boundaryPoint(a, bends[0]);
+  const end = target ? anchorPoint(b, target) : boundaryPoint(b, bends[bends.length - 1]);
+  const p = [start, ...bends, end];
+  if (routing !== "curved") return { kind: "poly", points: p };
+  // Tangent at each point: along its neighbours; at an end, towards the next point, or square out of an anchored side.
+  const out = (an: Anchor): Point => (horizontal(an) ? { x: Math.sign(an.x) || 1, y: 0 } : { x: 0, y: Math.sign(an.y) || 1 });
+  const tangent = (i: number): Point => {
+    if (i === 0) return source ? mul(out(source), len(sub(p[1], p[0]))) : sub(p[1], p[0]);
+    if (i === p.length - 1) return target ? mul(out(target), -len(sub(p[i], p[i - 1]))) : sub(p[i], p[i - 1]);
+    return mul(sub(p[i + 1], p[i - 1]), 0.5);
+  };
+  const points: Point[] = [start];
+  for (let i = 0; i + 1 < p.length; i++) points.push(add(p[i], mul(tangent(i), 1 / 3)), sub(p[i + 1], mul(tangent(i + 1), 1 / 3)), p[i + 1]);
+  return { kind: "cubic", points };
+}
+
 /** Whether a route is made of horizontal and vertical segments only (so its segments can be moved). */
 export function isOrthogonal(r: Route): boolean {
   if (r.kind !== "poly" || r.points.length < 2) return false;
@@ -256,6 +282,90 @@ export function moveSegment(points: Point[], index: number, by: number): Point[]
   const shift = (pt: Point): Point => (vertical ? { x: pt.x + by, y: pt.y } : { x: pt.x, y: pt.y + by });
   if (points.length === 2) return [shift({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })];
   return points.slice(1, -1).map((pt, i) => (i + 1 === index || i + 1 === index + 1 ? shift(pt) : pt));
+}
+
+/** Distance from `p` to the segment `a`–`b`. */
+function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const d = sub(b, a);
+  const l2 = d.x * d.x + d.y * d.y;
+  const t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / l2));
+  return len(sub(p, add(a, mul(d, t))));
+}
+
+/**
+ * Bends of a straight or curved edge without those that lie in line: a bend within `tol` of the
+ * segment between its neighbours (the ends for the first and last: `start` and `end`, the points
+ * the edge comes from) is dropped, and the check repeats, so moving one point in line with its
+ * neighbours, or a neighbour in line with them, joins the two pieces into one.
+ */
+export function reduceBends(start: Point, end: Point, bends: Point[], tol: number): Point[] {
+  const list = [...bends];
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (let i = 0; i < list.length; i++) {
+      const prev = i === 0 ? start : list[i - 1];
+      const next = i === list.length - 1 ? end : list[i + 1];
+      if (distanceToSegment(list[i], prev, next) < tol) {
+        list.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return list;
+}
+
+/**
+ * An orthogonal path without short steps: an inner segment shorter than `tol` (not one at either
+ * end) is removed with its two corners, and the parallel segments before and after it become one
+ * line, at the place of the one that wasn't moved (`moved`: the index of the segment the user
+ * moves, or null: the place of the segment before). Then corners in line are dropped. The ends
+ * stay as they are; `bentRoute` lines them up again with the corners that remain.
+ */
+export function reduceCorners(points: Point[], moved: number | null, tol: number): Point[] {
+  let p = tidy(points);
+  let m = moved;
+  for (let k = 1; k + 2 < p.length; k++) {
+    if (len(sub(p[k + 1], p[k])) >= tol) continue;
+    // Segments k - 1 (p[k-1] → p[k]) and k + 1 (p[k+1] → p[k+2]) are parallel; join them.
+    const horizontalJoin = Math.abs(p[k].x - p[k + 1].x) < Math.abs(p[k].y - p[k + 1].y);
+    const keep = m === k - 1 ? p[k + 1] : p[k];
+    const at = (q: Point): Point => (horizontalJoin ? { x: q.x, y: keep.y } : { x: keep.x, y: q.y });
+    p[k - 1] = at(p[k - 1]);
+    p[k + 2] = at(p[k + 2]);
+    p.splice(k, 2);
+    if (m !== null) m = m > k + 1 ? m - 2 : m >= k - 1 ? k - 1 : m;
+    // Joining can leave points on top of each other or in line: drop them, then look again from the start.
+    p = tidy(p);
+    k = 0;
+  }
+  return tidy(p);
+}
+
+/** How wide a section `pullSegment` pulls out of a segment of length `length`: a third of it, 16 to 120 px. */
+export const detourWidth = (length: number) => Math.max(16, Math.min(120, length / 3));
+
+/**
+ * The bends of an orthogonal route after pulling a section out of its segment `index` (from
+ * `points[index]` to `points[index + 1]`) by `by` (graph px; out of a vertical segment to the
+ * right, out of a horizontal one down): a three-sided detour, `width` wide (default `detourWidth`)
+ * and centered on the segment's middle, replaces that part of the segment. Its inner corners,
+ * with the detour's four inserted.
+ */
+export function pullSegment(points: Point[], index: number, by: number, width?: number): Point[] {
+  const p = points[index];
+  const q = points[index + 1];
+  const d = sub(q, p);
+  const u = unit(d);
+  const w = width ?? detourWidth(len(d));
+  const vertical = Math.abs(d.x) < Math.abs(d.y);
+  const out: Point = vertical ? { x: by, y: 0 } : { x: 0, y: by };
+  const m = mul(add(p, q), 0.5);
+  const a = add(m, mul(u, -w / 2));
+  const b = add(m, mul(u, w / 2));
+  const inner = points.slice(1, -1);
+  inner.splice(index, 0, a, add(a, out), add(b, out), b);
+  return inner;
 }
 
 /** A tree edge from a parent to a child in a hierarchy: a bus for rows and grids, a spine for columns and hanging children. */
@@ -557,7 +667,7 @@ export function route(a: Frame, b: Frame, routing: Routing, bow = 0): Route {
 }
 
 export function reverse(r: Route): Route {
-  return r.kind === "poly" ? { kind: "poly", points: [...r.points].reverse() } : { kind: "cubic", points: [r.points[3], r.points[2], r.points[1], r.points[0]] };
+  return { kind: r.kind, points: [...r.points].reverse() };
 }
 
 /** The end point and the direction of travel there. */
@@ -582,8 +692,11 @@ export function shortenEnd(r: Route, by: number): Route {
     if (len(sub(points[last], points[last - 1])) > by) points[last] = add(points[last], back);
     return { kind: "poly", points };
   }
-  const [p0, p1, p2, p3] = r.points;
-  return { kind: "cubic", points: [p0, p1, add(p2, back), add(p3, back)] };
+  const points = [...r.points];
+  const n = points.length;
+  points[n - 2] = add(points[n - 2], back);
+  points[n - 1] = add(points[n - 1], back);
+  return { kind: "cubic", points };
 }
 
 const f = (n: number) => String(Math.round(n * 10) / 10);
@@ -591,15 +704,31 @@ const pt = (p: Point) => `${f(p.x)} ${f(p.y)}`;
 
 export function routePath(r: Route): string {
   if (r.kind === "poly") return `M ${r.points.map(pt).join(" L ")}`;
-  const [p0, p1, p2, p3] = r.points;
-  return `M ${pt(p0)} C ${pt(p1)} ${pt(p2)} ${pt(p3)}`;
+  return `M ${pt(r.points[0])} C ${r.points.slice(1).map(pt).join(" ")}`;
+}
+
+/** The pieces of a route: its segments, or its cubic pieces (each its 2 or 4 points). */
+export function pieces(r: Route): Point[][] {
+  const out: Point[][] = [];
+  if (r.kind === "poly") for (let i = 0; i + 1 < r.points.length; i++) out.push([r.points[i], r.points[i + 1]]);
+  else for (let i = 0; i + 3 < r.points.length; i += 3) out.push(r.points.slice(i, i + 4));
+  return out;
+}
+
+/** The middle of a piece (`pieces`): of a segment, or of a cubic at t = 0.5. */
+export function pieceMiddle(piece: Point[]): Point {
+  if (piece.length === 2) return mul(add(piece[0], piece[1]), 0.5);
+  const [p0, p1, p2, p3] = piece;
+  return { x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8, y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8 };
 }
 
 /** The point halfway along the route, for its label. */
 export function midpoint(r: Route): Point {
   if (r.kind === "cubic") {
-    const [p0, p1, p2, p3] = r.points;
-    return { x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8, y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8 };
+    // The middle piece's middle, or the point between the two middle pieces.
+    const n = (r.points.length - 1) / 3;
+    if (n % 2 === 0) return r.points[(3 * n) / 2];
+    return pieceMiddle(pieces(r)[(n - 1) / 2]);
   }
   const p = r.points;
   let total = 0;

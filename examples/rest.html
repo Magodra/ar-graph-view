@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Graph view - REST backend</title>
+    <script src="../dist/graphview.js"></script>
+    <link href="../dist/graphview.css" rel="stylesheet">
+    <link href="examples.css" rel="stylesheet">
+</head>
+<body>
+    <h1>REST backend</h1>
+    <p>
+        The view loads from <code>GET /views/demo</code> (<code>graph.init(..., { api_url })</code>, then
+        <code>graph.load("demo")</code>) and saves every change through the
+        <a href="../docs/api/openapi.yaml">REST API</a>: edit with the built-in menu (⋯ or right-click on a
+        node, an edge or the background), drag nodes, drag edge ends and segments, collapse and expand.
+        Renaming and adding nodes send <code>PATCH</code> and <code>POST /views/demo/nodes</code>, drags
+        <code>PATCH /views/demo/nodes/{node_id}</code> with an <code>offset</code>, links and edge changes
+        <code>POST</code> and <code>PATCH /views/demo/edges</code>, deletes the <code>DELETE</code> calls,
+        the layout and layer menus <code>PATCH /views/demo</code>, and "Reset layout" one bulk
+        <code>PATCH /views/demo/nodes</code>.
+        Every change shows at once and is sent in the background, one request at a time. If the server
+        rejects one, the view rolls it back (with everything queued after it) and fires
+        <code>save_failed</code>; on a 409 (someone else changed the view) it shows the server's data.
+        The backend here is a mock running in the page, with 300 ms latency. It applies the same edit
+        functions the view uses (<code>graph.patchNode</code>, <code>graph.addEdgeTo</code>, ...), so it
+        follows the same rules.
+    </p>
+    <p class="controls">
+        <label><input type="checkbox" id="fail"> Make the server reject the next change (500)</label>
+        <button id="bump">Simulate an edit by someone else (next change gets 409)</button>
+        <button id="reload">Load again from the server</button>
+        <span id="status"></span>
+    </p>
+    <div id="graph_here" style="height: 460px;"></div>
+    <h2>Requests</h2>
+    <pre id="log"></pre>
+    <script>
+        // ---- Mock backend: the view's data and its version, changed with the library's own edit functions. ----
+        const server = {
+            version: 1,
+            data: {
+                view: { id: "demo", name: "Product team", layout: "org", edge_handles: true, reparent: true },
+                styles: { nodes: { lead: { fill: "#ddf4ff", stroke: "#0969da" } } },
+                link_layers: { links: { text: "Works with" } },
+                nodes: [
+                    { id: "lead", text: "Head of product", style: "lead" },
+                    { id: "design", parent: "lead", text: "Design", style: "lead" },
+                    { id: "eng", parent: "lead", text: "Engineering", style: "lead" },
+                    { id: "d1", parent: "design", text: "Ana" },
+                    { id: "d2", parent: "design", text: "Ben" },
+                    { id: "e1", parent: "eng", text: "Chris" },
+                    { id: "e2", parent: "eng", text: "Dana" },
+                    { id: "e3", parent: "eng", text: "Eli" }
+                ],
+                edges: [{ id: "x1", from: "d1", to: "e1", text: "pairs with" }]
+            }
+        };
+
+        const log = document.getElementById("log");
+        const write = (line) => { log.textContent = line + "\n" + log.textContent; };
+        const reply = (status, body) => {
+            write(`  ← ${status} ${JSON.stringify(body ?? {}).slice(0, 160)}`);
+            return new Response(body === undefined ? "" : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+        };
+        const STATUS = { not_found: 404, conflict: 409, invalid: 422 };
+        // Rejects data the view would reject (parse validates everything).
+        const check = (data) => graph.GraphModel.parse(data, { shapes: graph.globalShapes });
+        // Ids arrive as text in the path; find the id as the data has it.
+        const nodeId = (text) => server.data.nodes.find((n) => String(n.id) === text)?.id ?? text;
+        const edgeId = (text) => (server.data.edges ?? []).find((e) => String(e.id) === text)?.id ?? text;
+        const node = (id) => server.data.nodes.find((n) => n.id === id);
+        const edge = (id) => (server.data.edges ?? []).find((e) => e.id === id);
+
+        async function mockFetch(url, init) {
+            await new Promise((r) => setTimeout(r, 300));
+            const { pathname, searchParams } = new URL(url);
+            const path = decodeURIComponent(pathname.replace(/^\/api/, ""));
+            write(`→ ${init.method} ${pathname}${searchParams.size ? "?" + searchParams : ""} ${init.body ?? ""}`);
+
+            if (init.method === "GET" && path === "/views/demo") return reply(200, { ...server.data, version: server.version });
+
+            // Every change carries the version the client last saw: in the body, or for DELETE in the query.
+            const { version, ...body } = init.body ? JSON.parse(init.body) : { version: Number(searchParams.get("version")) };
+            const route = (method, pattern) => init.method === method && path.match(pattern);
+            const routes = {
+                view: route("PATCH", /^\/views\/demo$/),
+                addNode: route("POST", /^\/views\/demo\/nodes$/),
+                patchNodes: route("PATCH", /^\/views\/demo\/nodes$/),
+                patchNode: route("PATCH", /^\/views\/demo\/nodes\/(.+)$/),
+                removeNode: route("DELETE", /^\/views\/demo\/nodes\/(.+)$/),
+                addEdge: route("POST", /^\/views\/demo\/edges$/),
+                patchEdge: route("PATCH", /^\/views\/demo\/edges\/(.+)$/),
+                removeEdge: route("DELETE", /^\/views\/demo\/edges\/(.+)$/)
+            };
+            if (!Object.values(routes).some(Boolean)) return reply(404, { error: "not found" });
+            if (version !== server.version) return reply(409, { ...server.data, version: server.version });
+            if (document.getElementById("fail").checked) {
+                document.getElementById("fail").checked = false;
+                return reply(500, { error: "simulated failure" });
+            }
+            try {
+                let next;
+                let result;
+                if (routes.view) {
+                    next = graph.patchView(server.data, body);
+                    result = () => ({ view: server.data.view });
+                } else if (routes.addNode) {
+                    next = graph.addNodeTo(server.data, body.node, body.node.parent ?? null, body.index);
+                    result = () => ({ node: node(body.node.id) });
+                } else if (routes.patchNodes) {
+                    const patches = body.nodes.map(({ id, ...patch }) => ({ id: nodeId(String(id)), ...patch }));
+                    next = graph.patchNodes(server.data, patches);
+                    result = () => ({ nodes: patches.map((p) => node(p.id)) });
+                } else if (routes.patchNode) {
+                    const id = nodeId(routes.patchNode[1]);
+                    next = graph.patchNode(server.data, id, body);
+                    result = () => ({ node: node(id) });
+                } else if (routes.removeNode) {
+                    const removed = graph.removeNodeFrom(server.data, nodeId(routes.removeNode[1]), searchParams.get("children") ?? "remove");
+                    next = removed.data;
+                    result = () => ({ removed: removed.removed, edges: removed.edges, nodes: removed.lifted.map(node) });
+                } else if (routes.addEdge) {
+                    next = graph.addEdgeTo(server.data, body.edge);
+                    result = () => ({ edge: edge(body.edge.id) });
+                } else if (routes.patchEdge) {
+                    const id = edgeId(routes.patchEdge[1]);
+                    next = graph.patchEdge(server.data, id, body);
+                    result = () => ({ edge: edge(id) });
+                } else {
+                    next = graph.removeEdgeFrom(server.data, edgeId(routes.removeEdge[1]));
+                    result = () => ({});
+                }
+                check(next);
+                server.data = next;
+                server.version += 1;
+                return reply(200, { version: server.version, ...result() });
+            } catch (error) {
+                const status = STATUS[error.code] ?? 500;
+                return reply(status, status === 409 ? { ...server.data, version: server.version } : { error: error.message });
+            }
+        }
+
+        document.getElementById("bump").addEventListener("click", () => {
+            server.version += 1;
+            write(`(server version is now ${server.version})`);
+        });
+
+        // ---- The page itself: point the view at the API. ----
+        graph.init("graph_here", { api_url: "https://example.test/api", fetch: mockFetch, controls: true });
+        const status = document.getElementById("status");
+        graph.on("save_failed", (e) => {
+            status.textContent = `Not saved (${e.action}): ${e.error.message}. The change was undone.`;
+            write(`save_failed (${e.action}): ${e.error.message}`);
+        });
+        const load = () => graph.load("demo").then(() => { status.textContent = `Loaded version ${graph.serialize().version}.`; });
+        document.getElementById("reload").addEventListener("click", () => void load());
+        void load();
+    </script>
+</body>
+</html>

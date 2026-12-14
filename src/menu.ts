@@ -16,6 +16,8 @@ export interface ControlsOptions {
   zoom?: boolean;
   /** The layer list in the view menu. */
   layers?: boolean;
+  /** A minimap in the bottom right corner: the whole graph small, the visible part outlined; press or drag in it to go there. Default `false`. */
+  minimap?: boolean;
 }
 
 export interface MenuItem {

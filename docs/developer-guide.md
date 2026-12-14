@@ -25,7 +25,7 @@ data ──parse──▶ model ──measure──▶ sizes ──layout──�
 | Step | Module | Notes |
 |------|--------|-------|
 | Parse | `model.ts` | Validation, snake_case → camelCase, the parent tree, the block tree. All edit rules are here. |
-| Measure | `render.ts` | Builds each node's element (body from `template.ts`, labels, style from `styles.ts`) and measures it. Behind a `Measurer` interface; tests use fixed sizes. Sizes are cached per node. |
+| Measure | `render.ts` | Builds each node's element (body from `template.ts`, labels, style from `styles.ts`) and measures it. Behind a `Measurer` interface; tests use fixed sizes. Sizes are cached by the element's HTML (body, labels, style properties, classes, width limit), so a render measures only nodes that changed; the public `render()` and fonts finishing loading clear the cache. |
 | Layout | `layout/` | Pure functions: `(block, sizes, options) → positions`. `index.ts` nests blocks inside out. No DOM, so test them directly. |
 | Place | `render.ts` | Writes `transform`s; adds offsets of user moves. |
 | Route | `edges.ts` | Paths from the placed frames and `shapes.ts` boundaries; arrows as SVG markers. |
@@ -48,9 +48,11 @@ data ──parse──▶ model ──measure──▶ sizes ──layout──�
           svg.grv-outline the shape's stroke, above the body so the body can't cover part of it
           .grv-label.grv-label--top-left ...
           .grv-toggle     collapse toggle
+    .grv-minimap          the minimap (controls.minimap)
   .grv-menu               ☰ view menu button (controls)
   .grv-zoom               zoom buttons (controls)
   .grv-popup              an open menu or inline editor (controls)
+  .grv-tooltip            the view's own tooltip (tooltip_content / tooltip_class), position: fixed
 ```
 
 ## Rules to keep
@@ -84,6 +86,10 @@ data ──parse──▶ model ──measure──▶ sizes ──layout──�
 ## Examples and the dev server
 
 Example pages load `../dist/graphview.js` with a plain `<script>` tag; in the dev server a plugin swaps it for `src/global.ts`. Keep pages in that shape: one bundle `<script>`, one stylesheet `<link>`, then inline scripts. List every page in `examples/index.html`.
+
+### Example images
+
+`npm run build` ends with `scripts/export-examples.mjs`, as in ar-timeline-view. It serves the repository, opens the example pages in headless Chrome (light mode) against the built bundle, and saves `graph.toSVG()` of each to `docs/images/<name>.svg`; the list is `EXPORTS` in the script. The docs show those images, so commit them whenever they change. It uses Puppeteer's own Chrome when it's downloaded (`npx puppeteer browsers install chrome`), else the installed Chrome.
 
 ## Adding a feature
 

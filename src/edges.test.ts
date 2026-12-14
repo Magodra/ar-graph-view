@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityPorts, activityRoute, anchorToward, bentRoute, isOrthogonal, moveSegment, sidePoint, spreadLanes, anchoredRoute, arrowPath, endOf, midpoint, route, routePath, shortenEnd, treeRoute, type Frame } from "./edges";
+import { activityPorts, activityRoute, anchorToward, bentRoute, isOrthogonal, moveSegment, pullSegment, reduceBends, reduceCorners, pieceMiddle, pieces, reverse, sidePoint, throughRoute, spreadLanes, anchoredRoute, arrowPath, endOf, midpoint, route, routePath, shortenEnd, treeRoute, type Frame } from "./edges";
 import { ResolvedShape, ShapeRegistry } from "./shapes";
 
 const shapes = new ShapeRegistry();
@@ -50,6 +50,47 @@ describe("bends", () => {
     expect(moveSegment([{ x: 50, y: 0 }, { x: 250, y: 0 }], 0, 15)).toEqual([{ x: 150, y: 15 }]);
   });
 
+  it("reduceBends: a bend in line with its neighbours goes, and the check repeats", () => {
+    const start = { x: 0, y: 0 };
+    const end = { x: 300, y: 0 };
+    // Within 6 px of the line from start to end: dropped; further off: kept.
+    expect(reduceBends(start, end, [{ x: 150, y: 4 }], 6)).toEqual([]);
+    expect(reduceBends(start, end, [{ x: 150, y: 20 }], 6)).toEqual([{ x: 150, y: 20 }]);
+    // Moving the second bend in line puts the first in line too: both go.
+    expect(reduceBends(start, end, [{ x: 100, y: 3 }, { x: 200, y: 0 }], 6)).toEqual([]);
+    // A neighbour brought in line: only that one goes.
+    expect(reduceBends(start, end, [{ x: 100, y: 100 }, { x: 150, y: 101 }, { x: 200, y: 100 }], 6)).toEqual([{ x: 100, y: 100 }, { x: 200, y: 100 }]);
+  });
+
+  it("reduceCorners: a short inner step joins the parallel segments around it, at the one not moved", () => {
+    // A staircase: right, down 4, right, down, right. The 4 px step goes; the moved segment (2) snaps to segment 0.
+    const stairs = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 4 }, { x: 200, y: 4 }, { x: 200, y: 100 }, { x: 300, y: 100 }];
+    expect(reduceCorners(stairs, 2, 6)).toEqual([{ x: 0, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }, { x: 300, y: 100 }]);
+    // Segment 0 moved instead: it snaps to segment 2.
+    expect(reduceCorners(stairs, 0, 6)[0]).toEqual({ x: 0, y: 4 });
+    // A detour pulled back in: both steps go, a straight line is left.
+    const detour = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 3 }, { x: 200, y: 3 }, { x: 200, y: 0 }, { x: 300, y: 0 }];
+    expect(reduceCorners(detour, 2, 6)).toEqual([{ x: 0, y: 0 }, { x: 300, y: 0 }]);
+    // Steps at the ends stay: they attach the edge to its nodes.
+    const ends = [{ x: 0, y: 0 }, { x: 0, y: 3 }, { x: 300, y: 3 }, { x: 300, y: 200 }];
+    expect(reduceCorners(ends, null, 6)).toEqual(ends);
+  });
+
+  it("pullSegment: pulls a section out of a segment into a three-sided detour", () => {
+    const pts = [{ x: 0, y: 20 }, { x: 0, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 180 }];
+    // The middle (horizontal, 300 long) segment: a 100 wide section around x = 150, pulled down 40.
+    expect(pullSegment(pts, 1, 40)).toEqual([
+      { x: 0, y: 100 }, { x: 100, y: 100 }, { x: 100, y: 140 }, { x: 200, y: 140 }, { x: 200, y: 100 }, { x: 300, y: 100 },
+    ]);
+    // A given width; the route through the bends keeps the rest of the path.
+    const bends = pullSegment(pts, 1, -30, 60);
+    expect(bentRoute(a, b, bends).points).toEqual([pts[0], ...bends, pts[3]]);
+    // A single straight segment: the detour's four corners are the bends; the ends stay put.
+    const one = pullSegment([{ x: 0, y: 20 }, { x: 0, y: 180 }], 0, 50);
+    expect(one).toHaveLength(4);
+    expect(bentRoute(a, frame(0, 200), one).points).toEqual([{ x: 0, y: 20 }, ...one, { x: 0, y: 180 }]);
+  });
+
   it("bentRoute: runs through the bends, the ends square to the sides and lined up with them", () => {
     // A bus at y = 130: down from a's bottom, across, down into b's top.
     expect(bentRoute(a, b, [{ x: 0, y: 130 }, { x: 300, y: 130 }]).points).toEqual([{ x: 0, y: 20 }, { x: 0, y: 130 }, { x: 300, y: 130 }, { x: 300, y: 180 }]);
@@ -63,6 +104,33 @@ describe("bends", () => {
     expect(isOrthogonal(bentRoute(a, b, [{ x: 0, y: 100 }, { x: 150, y: 150 }]))).toBe(true);
     // An anchored end leaves from its anchor, square to its side.
     expect(bentRoute(a, b, [{ x: 200, y: 100 }, { x: 300, y: 100 }], { x: 1, y: 0 }).points.slice(0, 3)).toEqual([{ x: 50, y: 0 }, { x: 200, y: 0 }, { x: 200, y: 100 }]);
+  });
+
+  it("throughRoute: straight edges are a polyline through the bends, ends facing the nearest bend", () => {
+    const r = throughRoute(a, b, "straight", [{ x: 0, y: 100 }, { x: 300, y: 100 }]);
+    expect(r).toEqual({ kind: "poly", points: [{ x: 0, y: 20 }, { x: 0, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 180 }] });
+    // An anchored end sits at its anchor.
+    expect(throughRoute(a, b, "straight", [{ x: 150, y: 100 }], { x: 1, y: 0 }).points[0]).toEqual({ x: 50, y: 0 });
+  });
+
+  it("throughRoute: curved edges are a chain of cubic pieces passing through every bend", () => {
+    const bends = [{ x: 100, y: 100 }, { x: 200, y: 50 }];
+    const r = throughRoute(a, b, "curved", bends);
+    expect(r.kind).toBe("cubic");
+    expect(r.points).toHaveLength(10); // three pieces
+    expect(r.points[3]).toEqual(bends[0]);
+    expect(r.points[6]).toEqual(bends[1]);
+    // Smooth at a bend: the control points on either side are in line with it.
+    const [c2, p, c1] = [r.points[2], r.points[3], r.points[4]];
+    expect((p.x - c2.x) * (c1.y - p.y) - (p.y - c2.y) * (c1.x - p.x)).toBeCloseTo(0, 6);
+    expect(pieces(r)).toHaveLength(3);
+    expect(pieceMiddle([{ x: 0, y: 0 }, { x: 10, y: 0 }])).toEqual({ x: 5, y: 0 });
+    // Reversing a chain keeps it a chain through the same points.
+    expect(reverse(r).points[6]).toEqual(bends[0]);
+    // An anchored curve leaves square to the anchor's side.
+    const anchored = throughRoute(a, b, "curved", bends, { x: 1, y: 0 });
+    expect(anchored.points[1].y).toBe(anchored.points[0].y);
+    expect(anchored.points[1].x).toBeGreaterThan(anchored.points[0].x);
   });
 
   it("sidePoint: where a line across the frame meets the outline", () => {

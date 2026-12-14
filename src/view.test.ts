@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { GraphError } from "./model";
-import { click, drag, makeView, nodeEl, pointer } from "./test-utils";
+import { click, drag, makeView, measurer, nodeEl, pointer } from "./test-utils";
 import type { GraphData } from "./types";
 import { GraphView } from "./view";
 
@@ -395,6 +395,186 @@ describe("pointer", () => {
     pointer(window, "pointerup", 50, 50);
     expect(view.getEdge("e1")!.bends).toEqual(bends);
     segments()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toBeUndefined();
+  });
+
+  it("editing a route joins points brought in line: a bend moved onto the line goes", async () => {
+    const view = makeView();
+    const d = data();
+    d.view!.edge_handles = true;
+    d.edges![0].bends = [{ x: 0, y: 60 }];
+    view.parse(d);
+    view.selectEdge("e1");
+    const zoom = view.getViewport().zoom;
+    const bend = () => view.root.querySelector<SVGCircleElement>(".grv-bend-handle");
+    // Drag the bend back onto the straight line between the node centers (bends are relative to their middle).
+    pointer(bend()!, "pointerdown", 100, 100);
+    pointer(window, "pointermove", 100, 100 - 30 * zoom);
+    pointer(window, "pointermove", 100, 100 - 58 * zoom);
+    pointer(window, "pointerup", 100, 100 - 58 * zoom);
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toBeUndefined();
+    expect(bend()).toBeNull();
+  });
+
+  it("minimap: with controls.minimap, the graph small with the visible part outlined; follows pans; can be turned off", () => {
+    const view = makeView({ controls: true });
+    view.parse(data());
+    expect(view.root.querySelector(".grv-minimap")).toBeNull();
+    view.setControls({ minimap: true });
+    const map = () => view.root.querySelector(".grv-minimap");
+    expect(map()?.querySelectorAll(".grv-minimap-node")).toHaveLength(4);
+    expect(map()?.querySelectorAll(".grv-minimap-edge")).toHaveLength(4);
+    const frame = () => map()!.querySelector(".grv-minimap-view")!;
+    const before = frame().getAttribute("x");
+    view.setViewport({ x: 500, y: 0, zoom: 1 });
+    expect(frame().getAttribute("x")).toBe("500");
+    expect(frame().getAttribute("x")).not.toBe(before);
+    // Left out of the SVG export, like the other controls.
+    expect(view.toSVG()).not.toContain("grv-minimap");
+    view.setControls(true);
+    expect(map()).toBeNull();
+  });
+
+  it("measured sizes are cached: a change measures only the nodes it changed; render() measures all", async () => {
+    const size = vi.fn((el: HTMLElement) => measurer.size(el));
+    const view = makeView({ measurer: { ...measurer, size } });
+    view.parse(data());
+    expect(size).toHaveBeenCalledTimes(4); // four bodies, no labels
+    size.mockClear();
+    await view.updateNode(2, { text: "Child A, renamed" });
+    expect(size).toHaveBeenCalledTimes(1);
+    expect(view.getNodeBox(2)!.width).toBeGreaterThan(view.getNodeBox(3)!.width);
+    size.mockClear();
+    view.render();
+    expect(size).toHaveBeenCalledTimes(4);
+  });
+
+  it("own tooltips: with tooltip_content or tooltip_class, items get data-tip and the view draws .grv-tooltip", () => {
+    const view = makeView();
+    const d = data();
+    d.nodes[0].tooltip = "The root";
+    d.edges![0].tooltip = "Waits for B";
+    view.parse(d);
+    // The browser's tooltip by default.
+    expect((nodeEl(view, 1) as HTMLElement).title).toBe("The root");
+    view.templates = {
+      tooltip_content: (item, kind) => (kind === "node" && item.id === 2 ? `<b>${String(item.text)}</b>` : undefined),
+      tooltip_class: (_item, kind) => `tip-${kind}`,
+    };
+    view.render();
+    const node = nodeEl(view, 1) as HTMLElement;
+    expect(node.title).toBe("");
+    expect(node.dataset.tip).toBe("The root");
+    const tip = () => view.root.querySelector<HTMLElement>(".grv-tooltip");
+    // Text when the template gives undefined; HTML when it gives a string; classes from tooltip_class.
+    pointer(node.querySelector(".grv-body")!, "pointermove", 10, 10);
+    expect(tip()?.textContent).toBe("The root");
+    expect(tip()?.classList.contains("tip-node")).toBe(true);
+    pointer(nodeEl(view, 2).querySelector(".grv-body")!, "pointermove", 10, 10);
+    expect(tip()?.innerHTML).toBe("<b>Child A</b>");
+    // A node without text and no content: none. Edges too.
+    pointer(nodeEl(view, 3).querySelector(".grv-body")!, "pointermove", 10, 10);
+    expect(tip()).toBeNull();
+    pointer(view.root.querySelector('.grv-edge[data-id="e1"] .grv-edge-hit')!, "pointermove", 10, 10);
+    expect(tip()?.textContent).toBe("Waits for B");
+    expect(tip()?.classList.contains("tip-edge")).toBe(true);
+    // Pressing hides it; leaving the view too.
+    pointer(view.root.querySelector('.grv-edge[data-id="e1"] .grv-edge-hit')!, "pointerdown", 10, 10);
+    expect(tip()).toBeNull();
+    view.destroy();
+  });
+
+  it("detour key: dragging a segment with it held pulls out a three-sided detour; the key is configurable", async () => {
+    const view = makeView();
+    const d = data();
+    d.view!.edge_handles = true;
+    d.edges![0].style = { routing: "orthogonal" };
+    view.parse(d);
+    view.selectEdge("e1");
+    const segments = () => [...view.root.querySelectorAll<SVGCircleElement>(".grv-segment-handle")];
+    const route = () => (view as unknown as { renderer: { edges: { id: unknown; path: { points: unknown[] } }[] } }).renderer.edges.find((e) => e.id === "e1")!.path.points;
+    const corners = route().length;
+    // Holding the key marks the view, so the dots show as "add" dots.
+    expect(view.getDetourKey()).toBe("shift");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", shiftKey: true }));
+    expect(view.root.classList.contains("grv--detour")).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
+    expect(view.root.classList.contains("grv--detour")).toBe(false);
+
+    // Shift+drag the middle segment: four corners more, the edge's ends unchanged.
+    const before = route();
+    pointer(segments()[1], "pointerdown", 100, 100, { shiftKey: true });
+    pointer(window, "pointermove", 100, 80, { shiftKey: true });
+    pointer(window, "pointerup", 100, 80, { shiftKey: true });
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toHaveLength(6);
+    expect(route()).toHaveLength(corners + 4);
+    expect(route()[0]).toEqual(before[0]);
+    expect(route()[route().length - 1]).toEqual(before[before.length - 1]);
+
+    // Another key: Shift now moves the segment as usual, Alt pulls a detour; "none" turns it off.
+    view.setDetourKey("alt");
+    await view.updateEdge("e1", { bends: null });
+    pointer(segments()[1], "pointerdown", 100, 100, { shiftKey: true });
+    pointer(window, "pointermove", 100, 90, { shiftKey: true });
+    pointer(window, "pointerup", 100, 90, { shiftKey: true });
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toHaveLength(2);
+    view.setDetourKey("none");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", altKey: true }));
+    expect(view.root.classList.contains("grv--detour")).toBe(false);
+    expect(() => view.setDetourKey("hyper" as never)).toThrow(/detour key/);
+  });
+
+  it("bends on straight and curved edges: drag the middle dot to add one, drag a bend to move it, double-click to remove it", async () => {
+    const view = makeView();
+    const d = data();
+    d.view!.edge_handles = true;
+    view.parse(d);
+    view.selectEdge("e1");
+    const adds = () => [...view.root.querySelectorAll<SVGCircleElement>(".grv-segment-handle--add")];
+    const bendHandles = () => [...view.root.querySelectorAll<SVGCircleElement>(".grv-bend-handle")];
+    // A straight edge: one dot to add a bend, no bends.
+    expect(adds()).toHaveLength(1);
+    expect(bendHandles()).toHaveLength(0);
+    const zoom = view.getViewport().zoom;
+    pointer(adds()[0], "pointerdown", 100, 100);
+    pointer(window, "pointermove", 100, 100 + 150 * zoom);
+    pointer(window, "pointerup", 100, 100 + 150 * zoom);
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toHaveLength(1);
+    // Now two pieces (two dots) and one bend, drawn where it was dropped.
+    expect(adds()).toHaveLength(2);
+    expect(bendHandles()).toHaveLength(1);
+    const y = Number(bendHandles()[0].getAttribute("cy"));
+
+    // Add a second bend on the first piece: inserted before the first one.
+    const first = view.getEdge("e1")!.bends![0];
+    pointer(adds()[0], "pointerdown", 100, 100);
+    pointer(window, "pointermove", 80, 100);
+    pointer(window, "pointerup", 80, 100);
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toHaveLength(2);
+    expect(view.getEdge("e1")!.bends![1]).toEqual(first);
+
+    // Move a bend; curved edges use the same bends.
+    pointer(bendHandles()[1], "pointerdown", 100, 100);
+    pointer(window, "pointermove", 100, 100 + 20 * zoom);
+    pointer(window, "pointerup", 100, 100 + 20 * zoom);
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends![1].y).toBeCloseTo(first.y + 20, 0);
+    expect(Number(bendHandles()[1].getAttribute("cy"))).toBeCloseTo(y + 20, 0);
+    await view.updateEdge("e1", { style: { routing: "curved" } });
+    expect(bendHandles()).toHaveLength(2);
+    expect(view.root.querySelector('.grv-edge[data-id="e1"] .grv-edge-line')!.getAttribute("d")).toMatch(/^M [\d.\- ]+ C/);
+
+    // Double-click a bend: only that one goes.
+    bendHandles()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await view.whenSaved();
+    expect(view.getEdge("e1")!.bends).toHaveLength(1);
+    bendHandles()[0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await view.whenSaved();
     expect(view.getEdge("e1")!.bends).toBeUndefined();
   });

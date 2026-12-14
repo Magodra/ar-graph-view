@@ -87,7 +87,7 @@
     <div id="graph_here" style="height: 640px;"></div>
     <script>
         graph.init("graph_here", {
-            controls: true,
+            controls: { minimap: true },
             // New people join their manager's team; their other fields come from view.node_defaults.
             new_node: (context) => ({ text: "New person", team: context.parent?.team ?? "exec" })
         });

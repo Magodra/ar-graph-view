@@ -7,7 +7,7 @@ import type { ControlsOptions } from "./menu";
 import type { GraphTemplates } from "./render";
 import type { ShapeDefinition } from "./shapes";
 import type { DropTarget, EdgeData, EdgePatchData, GraphData, Id, LayoutRef, NodeData, NodePatchData, Point } from "./types";
-import { GraphView, type GraphEvents, type GraphEventName, type GraphHandlers, type GraphOptions } from "./view";
+import { GraphView, type DetourKey, type GraphEvents, type GraphEventName, type GraphHandlers, type GraphOptions } from "./view";
 import type { ViewportState } from "./viewport";
 
 export * from "./types";
@@ -42,6 +42,7 @@ export {
   type GraphEventName,
   type GraphHandlers,
   type GraphOptions,
+  type DetourKey,
   type LayerInfo,
   type NodeBox,
   type NodeShape,
@@ -84,6 +85,8 @@ export const destroy = () => {
 };
 export const setControls = (controls: boolean | ControlsOptions) => instance().setControls(controls);
 export const getShapes = () => instance().getShapes();
+export const setDetourKey = (key: DetourKey) => instance().setDetourKey(key);
+export const getDetourKey = () => instance().getDetourKey();
 export const setLayout = (layout: LayoutRef | null, nodeId?: Id, options?: { children?: boolean }) => instance().setLayout(layout, nodeId, options);
 export const resetLayout = (nodeId?: Id) => instance().resetLayout(nodeId);
 export const freezeLayout = (nodeId?: Id) => instance().freezeLayout(nodeId);

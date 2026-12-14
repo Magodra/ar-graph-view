@@ -3,7 +3,7 @@
  * and edges. The view calls `buildNodes` (write the DOM, then measure),
  * then the layout, then `place` and `drawEdges`.
  */
-import { activityPorts, activityRoute, spreadLanes, type Ports, type LaneEdge, anchoredRoute, bendOrigin, bentRoute, isOrthogonal, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
+import { activityPorts, activityRoute, spreadLanes, type Ports, type LaneEdge, anchoredRoute, bendOrigin, bentRoute, isOrthogonal, pieceMiddle, pieces, throughRoute, boundaryPoint, arrowInset, arrowPath, arrowSize, endOf, midpoint, reverse, route, routePath, shortenEnd, treeRoute, type Frame, type Route } from "./edges";
 import { linkKey } from "./layout/activity";
 import type { Block, GraphLayout, NodeSize } from "./layout/index";
 import type { Layout } from "./layout/options";
@@ -39,8 +39,16 @@ export interface GraphTemplates {
   node_class?: (node: NodeData, info: NodeInfo) => string | undefined | null;
   edge_class?: (edge: EdgeData) => string | undefined | null;
   label_class?: (node: NodeData, position: LabelPosition) => string | undefined | null;
-  /** Tooltip text (plain) for a node or an edge; `""` or null for none. */
+  /** Tooltip text (plain) for a node or an edge; `""` or null for none. Without the two below, the browser shows it. */
   tooltip_text?: (item: NodeData | EdgeData, kind: "node" | "edge") => string | undefined | null;
+  /**
+   * The view's own tooltip (`.grv-tooltip`) for a node or an edge: HTML or a DOM node; `""` or null
+   * for none, `undefined` for the text (`tooltip_text`, or the item's `tooltip`). With this or
+   * `tooltip_class` set, the view draws its own tooltips instead of the browser's.
+   */
+  tooltip_content?: (item: NodeData | EdgeData, kind: "node" | "edge") => string | Node | undefined | null;
+  /** Extra classes for the view's own tooltip (`.grv-tooltip`). */
+  tooltip_class?: (item: NodeData | EdgeData, kind: "node" | "edge") => string | undefined | null;
   [name: string]: unknown;
 }
 
@@ -109,8 +117,8 @@ export interface EdgeView {
   ends: [Point, Point];
   /** The path before it was shortened for arrows: its segments are what the segment handles move. */
   path: Route;
-  /** Whether it runs through stored bends. */
-  bent: boolean;
+  /** The stored bends it runs through, in graph coordinates (none: routed automatically). */
+  bends: Point[];
 }
 
 /** Calls a template, logging failures (the caller falls back). */
@@ -165,6 +173,16 @@ export class Renderer {
   /** Handles on the ends of selected edges, above the nodes. */
   readonly handlesSvg: SVGSVGElement;
   nodes = new Map<Id, NodeView>();
+  /**
+   * Measured body and label sizes by node element HTML, so a render measures only nodes that
+   * changed. `clearSizes()` empties it (the host's CSS or fonts changed).
+   */
+  private sizeCache = new Map<string, { body: { width: number; height: number }; labels: { width: number; height: number }[] }>();
+
+  /** Forgets measured sizes: the next render measures every node again. */
+  clearSizes(): void {
+    this.sizeCache.clear();
+  }
   edges: EdgeView[] = [];
   /** While an edge end is dragged: the anchors to draw that edge with instead of its own. */
   preview: { id: Id | null; child?: Id; source_anchor?: Anchor | null; target_anchor?: Anchor | null; bends?: Point[] | null } | null = null;
@@ -227,8 +245,10 @@ export class Renderer {
       if (node.collapsed) el.classList.add("grv-node--collapsed");
       if (node.draggable === false) el.classList.add("grv-node--pinned");
       if (info.children) el.classList.add("grv-node--parent");
-      const tip = ctx.templates.tooltip_text ? safe(() => ctx.templates.tooltip_text!(node, "node"), "tooltip_text") : node.tooltip;
-      if (tip) el.title = tip;
+      const tip = tooltipText(ctx, node, "node");
+      // The view's own tooltips: every node can have one (the content template decides); else the browser's.
+      if (ownTooltips(ctx)) el.dataset.tip = tip;
+      else if (tip) el.title = tip;
 
       const frame = document.createElementNS(SVG, "svg");
       frame.classList.add("grv-frame");
@@ -283,10 +303,11 @@ export class Renderer {
       pending.push({ node, el, body, path, outline, style, labels, info });
     }
 
-    // Read: shapes from CSS, then sizes.
+    // Read: shapes from CSS (all reads first, so styles are computed once), then write the body widths.
     const sizes = new Map<Id, NodeSize>();
-    const resolved = pending.map((p) => {
-      const shape = this.resolveShape(ctx, p.el, p.style);
+    const shapes = pending.map((p) => this.resolveShape(ctx, p.el, p.style));
+    const resolved = pending.map((p, i) => {
+      const shape = shapes[i];
       const padding = num(p.style.padding, 8);
       const fixedW = typeof p.style.width === "number" ? p.style.width : undefined;
       const fixedH = typeof p.style.height === "number" ? p.style.height : undefined;
@@ -294,10 +315,18 @@ export class Renderer {
       p.body.style.maxWidth = `${Math.max(10, maxWidth - 2 * padding)}px`;
       return { shape, padding, fixedW, fixedH };
     });
-    const measured = pending.map((p) => ({
-      body: measurer.size(p.body),
-      labels: p.labels.map(([pos, el]) => [pos, measurer.size(el)] as const),
-    }));
+    // Read: sizes, from the cache when a node's element is as it was when measured (its HTML holds
+    // the body, labels, style properties, classes and width limit), else measured.
+    if (this.sizeCache.size > 2 * pending.length + 1000) this.sizeCache.clear();
+    const measured = pending.map((p) => {
+      const key = p.el.outerHTML;
+      let size = this.sizeCache.get(key);
+      if (!size) {
+        size = { body: measurer.size(p.body), labels: p.labels.map(([, el]) => measurer.size(el)) };
+        this.sizeCache.set(key, size);
+      }
+      return { body: size.body, labels: p.labels.map(([pos], i) => [pos, size.labels[i]] as const) };
+    });
 
     // Write: frames, bodies, label margins.
     pending.forEach((p, i) => {
@@ -364,7 +393,20 @@ export class Renderer {
         this.handlesSvg.append(c);
         return c;
       };
-      if (e.routing === "orthogonal" && isOrthogonal(e.path)) {
+      if (e.routing !== "orthogonal") {
+        // Straight and curved: a dot in the middle of each piece adds a bend there; each bend has its own.
+        pieces(e.path).forEach((piece, i) => {
+          // Not on short pieces, where the dot would sit on an end or a bend.
+          const [p, q] = [piece[0], piece[piece.length - 1]];
+          if (Math.hypot(q.x - p.x, q.y - p.y) < 24) return;
+          const c = handle(pieceMiddle(piece), "grv-segment-handle", 3.5);
+          c.classList.add("grv-segment-handle--add");
+          c.dataset.insert = String(i);
+        });
+        e.bends.forEach((b, i) => {
+          handle(b, "grv-bend-handle", 4.5).dataset.bend = String(i);
+        });
+      } else if (isOrthogonal(e.path)) {
         const pts = e.path.points;
         for (let i = 0; i + 1 < pts.length; i++) {
           const [p, q] = [pts[i], pts[i + 1]];
@@ -483,8 +525,8 @@ export class Renderer {
         (p.collapsed ? undefined : pv && key in pv ? (pv[key] ?? undefined) : (own?.[key] ?? undefined)) as NonNullable<NonNullable<typeof own>[K]> | undefined;
       const sourceAnchor = pick("source_anchor");
       const targetAnchor = pick("target_anchor");
-      // Stored bends, in graph coordinates; only orthogonal edges run through them.
-      const stored = routing === "orthogonal" ? pick("bends") : undefined;
+      // Stored bends, in graph coordinates.
+      const stored = pick("bends");
       const origin = bendOrigin(a, b);
       const bends = stored?.length ? stored.map((q) => ({ x: origin.x + q.x, y: origin.y + q.y })) : undefined;
       const anchored = sourceAnchor !== undefined || targetAnchor !== undefined || bends !== undefined;
@@ -494,11 +536,11 @@ export class Renderer {
     const ports = new Map<Planned, Ports>();
     activityPorts(ported.map((x) => ({ from: x.p.from, to: x.p.to, layer: x.p.layer, a: x.a, b: x.b, direction: x.activity!.direction }))).forEach((pt, i) => ports.set(ported[i].p, pt));
     // Routes next, so the turns of activity network edges can be spread into lanes before drawing.
-    const routed: { p: Planned; r: Route; routing: Routing; bent: boolean; lanes?: Omit<LaneEdge, "route"> }[] = [];
+    const routed: { p: Planned; r: Route; routing: Routing; bends: Point[]; lanes?: Omit<LaneEdge, "route"> }[] = [];
     for (const { p, a, b, bow, info, block, activity, routing, sourceAnchor, targetAnchor, anchored, bends } of prepared) {
       const among = !anchored && activity && routing === "orthogonal" ? activityRoute(a, b, activity.direction, activity.levelGap, layout.activityLinks.get(linkKey(p.from, p.to)), ports.get(p)) : null;
       let r: Route = bends
-        ? bentRoute(a, b, bends, sourceAnchor, targetAnchor)
+        ? routing === "orthogonal" ? bentRoute(a, b, bends, sourceAnchor, targetAnchor) : throughRoute(a, b, routing, bends, sourceAnchor, targetAnchor)
         : anchored
         ? anchoredRoute(a, b, routing, sourceAnchor, targetAnchor)
         : info && routing === "orthogonal" && p.id === null
@@ -508,11 +550,11 @@ export class Renderer {
         // The bus starts on the parent's outline, not its bounding box.
         r = clipStart(r, a);
       }
-      routed.push({ p, r, routing, bent: bends !== undefined, lanes: among && activity ? { from: p.from, to: p.to, layer: p.layer, direction: activity.direction, gap: activity.levelGap, group: block.index } : undefined });
+      routed.push({ p, r, routing, bends: bends ?? [], lanes: among && activity ? { from: p.from, to: p.to, layer: p.layer, direction: activity.direction, gap: activity.levelGap, group: block.index } : undefined });
     }
     const laned = routed.filter((x) => x.lanes);
     spreadLanes(laned.map((x) => ({ ...x.lanes!, route: x.r }))).forEach((r, i) => (laned[i].r = r));
-    for (const { p, r: routedR, routing, bent } of routed) {
+    for (const { p, r: routedR, routing, bends } of routed) {
       let r = routedR;
       const strokeWidth = num(p.style.stroke_width, 1.5);
       const size = arrowSize(strokeWidth);
@@ -550,15 +592,16 @@ export class Renderer {
         if (arrow) g.append(svgPath(`grv-arrow grv-arrow--${arrow.fill}`, arrow.d));
       }
       if (p.id !== null) {
-        const tip = ctx.templates.tooltip_text ? safe(() => ctx.templates.tooltip_text!(p.item, "edge"), "tooltip_text") : (p.item as EdgeData).tooltip;
-        if (tip) {
+        const tip = tooltipText(ctx, p.item, "edge");
+        if (ownTooltips(ctx)) g.dataset.tip = tip;
+        else if (tip) {
           const title = document.createElementNS(SVG, "title");
           title.textContent = tip;
           g.append(title);
         }
       }
       this.edgesSvg.append(g);
-      const view: EdgeView = { id: p.id, child: p.child, from: p.from, to: p.to, layer: p.layer, el: g, route: r, style: p.style, routing, collapsed: p.collapsed, ends: [start.tip, end.tip], path: routedR, bent };
+      const view: EdgeView = { id: p.id, child: p.child, from: p.from, to: p.to, layer: p.layer, el: g, route: r, style: p.style, routing, collapsed: p.collapsed, ends: [start.tip, end.tip], path: routedR, bends };
       if (p.text) {
         const label = div("grv-edge-label");
         label.innerHTML = safe(() => fillTemplate(p.text!, p.item), "edge label") ?? escapeHtml(p.text);
@@ -581,6 +624,32 @@ export class Renderer {
     this.raiseSelected();
     this.drawHandles((e) => (e.id !== null ? ctx.selectedEdges.has(e.id) : e.child !== undefined && ctx.selectedTreeEdges.has(e.child)), ctx.edgeHandles);
   }
+}
+
+/** Whether the view draws its own tooltips (`tooltip_content` or `tooltip_class` set). */
+export const ownTooltips = (ctx: { templates: GraphTemplates }): boolean => ctx.templates.tooltip_content !== undefined || ctx.templates.tooltip_class !== undefined;
+
+/** An item's tooltip text: from `tooltip_text`, else its `tooltip` field; "" for none. */
+export function tooltipText(ctx: { templates: GraphTemplates }, item: NodeData | EdgeData, kind: "node" | "edge"): string {
+  const text = ctx.templates.tooltip_text ? safe(() => ctx.templates.tooltip_text!(item, kind), "tooltip_text") : item.tooltip;
+  return typeof text === "string" ? text : "";
+}
+
+/** The view's own tooltip for an item: `tooltip_content` (or the text), with `tooltip_class`; null for none. */
+export function buildTooltip(ctx: { templates: GraphTemplates }, item: NodeData | EdgeData, kind: "node" | "edge"): HTMLElement | null {
+  const tip = div("grv-tooltip");
+  tip.setAttribute("role", "tooltip");
+  const template = ctx.templates.tooltip_content;
+  const content = template ? safe(() => template(item, kind), "tooltip_content") : undefined;
+  if (content === undefined) {
+    const text = tooltipText(ctx, item, kind);
+    if (!text) return null;
+    tip.textContent = text;
+  } else if (content === null || content === "") return null;
+  else if (typeof content === "string") tip.innerHTML = content;
+  else tip.replaceChildren(content);
+  tip.classList.add(...classList(ctx.templates.tooltip_class ? safe(() => ctx.templates.tooltip_class!(item, kind), "tooltip_class") : undefined));
+  return tip;
 }
 
 /** Moves a route's first point onto the frame's outline, along the first segment. */

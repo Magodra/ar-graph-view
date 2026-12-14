@@ -1,5 +1,7 @@
 # User guide
 
+![A work breakdown structure: a project, four phases across, work packages in columns below them, with codes, owners, costs and dashed dependency links](images/wbs.svg)
+
 ## Concepts
 
 | Term | Meaning |
@@ -57,6 +59,8 @@ A preset can be adjusted: `{ preset: "org", level_gap: 64 }`.
 
 ### Hierarchy
 
+![An organization chart: executives as octagons, people with initials and titles, an assistant beside the chief executive, teams in columns](images/org-chart.svg)
+
 ```js
 graph.setLayout({
     type: "hierarchy",
@@ -103,6 +107,8 @@ Unlike a node's own layout (`setLayout("list", "it")`), this doesn't start a blo
 
 ### Network
 
+![A system map laid out as a network: services as circles, data stores as hexagons, external systems as diamonds, with arrows and labels](images/network.svg)
+
 ```js
 graph.setLayout({ type: "network", link_distance: 120, repulsion: 1, iterations: 300, seed: 1 });
 ```
@@ -114,6 +120,8 @@ Both the tree edges and the extra edges pull in a network layout. The layout is 
 Nodes are drawn at their `position`. Nodes without one are put in a grid beside the others until the user moves them.
 
 ### Activity network
+
+![An activity network: tasks in columns by their predecessors, with links turning between the columns](images/activity-network.svg)
 
 For project plans drawn as a network of tasks. The links of one or more link layers say which task comes before which; each task goes in the column after its latest predecessor, so tasks without predecessors are in the first column, each on a row of its own. A task stays on the row of its predecessor when that place is free, so a chain of tasks reads along one row, and branches open rows below. Links run along the row and turn in the gap before the next column. A link that skips columns keeps a free row to run along: when a task is in its way, the link drops to the first free row right after its source, and the tasks below make room. Where several links turn in the same gap between columns, each gets its own lane, so their vertical stretches don't overlap; links from the same task, or into the same task, on the same layer share theirs. Links of different layers leave and enter a task at different points (links on the same layer share theirs). The lanes are ordered so the links don't cross: of two links going down through a gap, the one going to the higher row turns nearer its target.
 
@@ -130,6 +138,8 @@ graph.setLayout({
 Parent links count too while the `tree` layer is shown, from parent to child. A link that would close a cycle is ignored. Dragging a task stores an `offset`, as in a hierarchy; `resetLayout()` puts it back. See [examples/activity-network.html](../examples/activity-network.html).
 
 ### Layouts inside layouts
+
+![A network of departments, each drawn as its own small hierarchy](images/mixed.svg)
 
 Give a node a `layout` and its descendants are laid out by it, as a block inside the outer layout:
 
@@ -177,9 +187,13 @@ Nodes with children get a toggle (turn off with `view.collapsible: false`). A co
 
 ### Shapes
 
+![Every node shape, dash style and arrow](images/shapes.svg)
+
 `rect`, `rounded`, `pill`, `circle`, `ellipse`, `diamond`, `hexagon`, `octagon`, or `none` (no frame), plus [your own](#your-own-shapes). See [examples/shapes.html](../examples/shapes.html). The body is placed inside the shape's content box, so text in a circle or diamond stays inside the outline, and edges end at the outline itself.
 
 ### Your own shapes
+
+![Registered shapes: stars, tags and clouds](images/custom-shapes.svg)
 
 Register a shape before loading data that uses it. A polygon is enough; the view works out where edges meet it:
 
@@ -294,6 +308,18 @@ graph.templates.node_body = (node, info) => info.collapsed ? `<b>${escapeHtml(no
 
 Function templates return an HTML string or a DOM node; escape untrusted text with `escapeHtml` (also `graph.escapeHtml`). Named functions in `bodies` must be set before `parse()`, since an unknown template name is an error. Buttons, links and form fields in a body work without starting a drag.
 
+### Tooltips
+
+A node's or edge's `tooltip` field, or `templates.tooltip_text(item, kind)` (`kind` `"node"` or `"edge"`, plain text), gives the browser's own tooltip. For richer tooltips, as in the timeline view, set `tooltip_content` or `tooltip_class`: the view then draws its own tooltip (`.grv-tooltip`), next to the pointer:
+
+```js
+graph.templates.tooltip_content = (item, kind) =>
+    kind === "node" ? `<b>${escapeHtml(item.text)}</b><br>${escapeHtml(item.owner)}` : undefined;   // undefined: the text
+graph.templates.tooltip_class = (item, kind) => (item.status === "late" ? "tip-late" : "");
+```
+
+`tooltip_content` returns HTML or a DOM node, `""` or null for none, or `undefined` for the plain text (`tooltip_text` or `tooltip`). The tooltip hides while dragging, over controls, and when an item is pressed. Style it with `.grv-tooltip` and the classes from `tooltip_class`. See [examples/network.html](../examples/network.html).
+
 ### Labels outside the frame
 
 ```
@@ -380,6 +406,10 @@ See [examples/wbs.html](../examples/wbs.html).
 
 With `controls: true` the view shows zoom and fit buttons. The viewport isn't saved; store `getViewport()` yourself if you want it back.
 
+### Minimap
+
+`controls: { minimap: true }` (with `setControls` too) adds a minimap in the bottom right corner: the whole graph small, each node in its shape and fill, the edges as thin lines, and the part on screen outlined. Press or drag in it to move the view there. It's left out of `controls: true`, since it covers a corner of the graph, and out of `toSVG()`. Its size comes from `--grv-minimap-width` and `--grv-minimap-height` (default 180 × 120 px); see [examples/network.html](../examples/network.html) and [examples/org-chart.html](../examples/org-chart.html).
+
 ## Events
 
 ```js
@@ -417,9 +447,13 @@ graph.updateNode("s1", { parent_edge: { target_anchor: { x: 0, y: -1 } } });   /
 
 Elbow edges with anchored ends leave and enter square to the sides and go around the nodes when they have to; curved edges leave square to the sides too.
 
-### Moving edge segments
+### Moving edge segments and bends
+
+![A release process with elbow, straight and curved edges, some with moved segments and bends](images/edges.svg)
 
 With `edge_handles` on, a selected elbow (`orthogonal`) edge, extra or tree, also shows a small dot in the middle of each segment (not on very short ones). Drag it to move that segment across: a vertical segment sideways, a horizontal one up or down. The segments before and after it stretch to follow. An end segment slides along its node's side, but not past it; moving it frees that end's anchor. Escape cancels; double-click a dot to let the edge be routed automatically again. Events: `dragging_started` / `dragging_ended` with `kind: "edge_segment"`.
+
+Hold the **detour key** (Shift by default) and those dots turn into hollow "add" dots: dragging one then pulls the middle of its segment out into a three-sided detour (out, along, back; a third of the segment wide, 16 to 120 px), leaving the rest of the segment where it was. Set the key with `init(..., { detour_key: "alt" })` or `graph.setDetourKey("alt")`: `"shift"`, `"ctrl"`, `"alt"`, `"meta"` (⌘ or the Windows key), or `"none"` to turn it off (React: the `detourKey` prop). On a Mac, Ctrl+click opens the context menu, so `ctrl` is a poor choice there.
 
 The path's corners are stored as the edge's `bends` (for a tree edge in the node's `parent_edge`), each `{ x, y }` relative to the middle between the two nodes' frame centers. So when the layout moves both nodes (a node added above them, for example), the route moves along; when only one moves, it shifts by half as much. The ends leave the nodes square to a side, lined up with the first and last bend:
 
@@ -428,7 +462,11 @@ graph.updateEdge("f6", { bends: [{ x: 100, y: 40 }, { x: -100, y: 40 }] });   //
 graph.updateEdge("f6", { bends: null });                                      // automatic again
 ```
 
-Only orthogonal edges use `bends`; with another routing they are kept in the data but not drawn. An edge drawn to a collapsed ancestor ignores them, as it does its anchors. See [examples/edges.html](../examples/edges.html).
+A selected straight or curved edge shows a hollow dot in the middle of each piece between its ends and bends (not on very short ones), and a solid dot on each bend. Drag a hollow dot to add a bend there; drag a solid one to move its bend; double-click a solid one to remove its bend. A straight edge is drawn as straight lines through its bends; a curved one as a smooth curve through them. Either end faces its nearest bend, unless it is anchored (a curve then leaves square to the anchor's side).
+
+Points brought in line are joined while you drag: a bend moved within a few pixels of the line between its neighbours is removed, and so is a neighbour that the move puts in line, so the two pieces on either side become one. On an elbow edge, moving a segment in line with the next parallel one (the step between them shorter than a few pixels) joins them into one straight run, where the segment you didn't move is; pulling a detour back flat removes it.
+
+All three routings use the same `bends`, so an edge keeps its shape roughly when its routing changes: the corners of an elbow edge become the points a straight or curved one runs through. An edge drawn to a collapsed ancestor ignores them, as it does its anchors. See [examples/edges.html](../examples/edges.html).
 
 ## Built-in menu
 
@@ -516,7 +554,7 @@ graph.init("graph_here", { api_url: "https://example.com/api" });
 graph.load("my-view-id");
 ```
 
-Every change is sent to the [REST API](api/openapi.yaml) one at a time, with the view's `version` for optimistic concurrency. A failed save rolls the view back and fires `save_failed`; a conflict (409) re-renders from the server's copy.
+Every change is sent to the [REST API](api/openapi.yaml) one at a time, with the view's `version` for optimistic concurrency. A failed save rolls the view back and fires `save_failed`; a conflict (409) re-renders from the server's copy. [examples/rest.html](../examples/rest.html) runs against a mock server in the page and logs every request; it applies the library's own edit functions (`patchNode`, `addEdgeTo`, ...), which a backend written in JavaScript can use too.
 
 ## Exporting as SVG
 
