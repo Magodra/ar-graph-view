@@ -1,6 +1,6 @@
 {
   "name": "ar-graph-view",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A web-based graph component for displaying and editing hierarchies and networks.",
   "license": "MIT",
   "type": "module",
@@ -29,7 +29,8 @@
     "test:watch": "vitest",
     "lint": "tsc --noEmit && oxlint --type-aware --deny-warnings",
     "version": "node scripts/update-readme-version.mjs && git add README.md CHANGELOG.md",
-    "postversion": "git push --follow-tags"  },
+    "postversion": "git push --follow-tags"
+  },
   "peerDependencies": {
     "react": ">=18"
   },
